@@ -1,55 +1,14 @@
 import { Check, Lock } from 'lucide-react';
-import { ItemSlot } from '../entities/item';
 import { ACHIEVEMENTS } from '../game/achievements';
 import { DIFFICULTIES, getXPForNextLevel } from '../game/constants';
-import { isConsumable } from '../game/gameStore';
 import type { RunRecord } from '../game/storage';
-import { Dialog, ItemRow } from './bits';
+import { Dialog } from './bits';
 import { useGame } from './game';
 import { CLASSES, bonusLines } from './labels';
 import { playCue } from './sound';
 
 export type DialogName = 'pack' | 'hero' | 'settings' | 'guide' | 'records' | 'map';
 type Close = { onClose: () => void };
-
-const SLOTS = [['weapon', 'Weapon'], ['armor', 'Armor'], ['accessory', 'Accessory']] as const;
-
-export function Pack({ onClose }: Close) {
-    const game = useGame();
-    const { player } = game.run!;
-    const canDrink = game.combat ? game.canAct && !game.itemUsed : !game.busy;
-    return (
-        <Dialog title="Pack" onClose={onClose} wide>
-            {game.combat && <p className="muted">{game.itemUsed ? 'You have used an item this turn.' : 'You can drink one thing per turn, and it doesn’t end your turn.'} Gear can’t be changed mid-fight.</p>}
-            <div className="columns">
-                <section>
-                    <h3>In use</h3>
-                    <ul className="items">
-                        {SLOTS.map(([slot, label]) => {
-                            const item = player.equipment[slot];
-                            return item
-                                ? <ItemRow key={slot} item={item}><button type="button" disabled={!game.canManageGear} onClick={() => game.unequip(slot as ItemSlot)}>Take off</button></ItemRow>
-                                : <li key={slot} className="item empty">{label}: nothing</li>;
-                        })}
-                    </ul>
-                </section>
-                <section>
-                    <h3>Carried</h3>
-                    {player.inventory.length === 0 && <p>Empty. Win fights and open chests to fill it.</p>}
-                    <ul className="items">
-                        {player.inventory.map(item => (
-                            <ItemRow key={item.id} item={item} worn={player.equipment[item.slot as 'weapon' | 'armor' | 'accessory']}>
-                                {isConsumable(item)
-                                    ? <button type="button" disabled={!canDrink} onClick={() => game.useItem(item.id)}>Drink</button>
-                                    : item.slot !== ItemSlot.NONE && <button type="button" disabled={!game.canManageGear} onClick={() => game.equip(item.id)}>Equip</button>}
-                            </ItemRow>
-                        ))}
-                    </ul>
-                </section>
-            </div>
-        </Dialog>
-    );
-}
 
 export function HeroSheet({ onClose }: Close) {
     const { run } = useGame();
@@ -95,7 +54,7 @@ export function HeroSheet({ onClose }: Close) {
 
 export function SettingsDialog({ onClose, onGuide }: Close & { onGuide: () => void }) {
     const game = useGame();
-    const { sound, pace } = game.profile.settings;
+    const { sound, pace, scenery } = game.profile.settings;
     return (
         <Dialog title="Settings" onClose={onClose}>
             <label className="field">Sound
@@ -108,6 +67,12 @@ export function SettingsDialog({ onClose, onGuide }: Close & { onGuide: () => vo
                     <label key={name}><input type="radio" name="pace" checked={pace === value} onChange={() => game.updateSettings({ pace: Number(value) })} />{name}</label>
                 ))}
             </fieldset>
+            <fieldset className="segments">
+                <legend>Rooms</legend>
+                <label><input type="radio" name="scenery" checked={scenery} onChange={() => game.updateSettings({ scenery: true })} />3D</label>
+                <label><input type="radio" name="scenery" checked={!scenery} onChange={() => game.updateSettings({ scenery: false })} />Plain</label>
+            </fieldset>
+            <p className="muted">Choose plain if the game runs slowly or drains your battery.</p>
             <div className="dialog-actions">
                 <button type="button" onClick={onGuide}>How to play</button>
                 {game.run && <button type="button" onClick={() => { onClose(); game.leaveRun(); }}>Save and go to title</button>}
