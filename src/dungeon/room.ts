@@ -19,14 +19,14 @@
  * @module dungeon/room
  */
 
-import { Enemy, MonsterAPI } from '../entities/enemy';
+import { Enemy, EnemyAffix, MonsterAPI, AFFIXES } from '../entities/enemy';
+import { Difficulty, DIFFICULTIES, FLOOR_CR } from '../game/constants';
 import { Item } from '../entities/item';
 import { generateLootForLevel, cloneItem, generateShopInventory, ShopItem } from '../entities/itemDatabase';
 import { Interactable, InteractableType, createInteractable, interact, InteractionResult } from './Interactable';
 import { getRNG, isRNGInitialized } from '../game/seed';
 import { MysteriousEvent, generateMysteriousEvent } from '../events/mysteriousEvent';
 import { Puzzle, generatePuzzle } from '../puzzles/puzzle';
-import { Relic, generateRandomRelic, cloneRelic } from '../entities/relic';
 
 /**
  * Types of rooms that can appear in the dungeon.
@@ -82,34 +82,13 @@ export interface Reward {
     experience: number;
     /** Optional health restoration (for rest rooms) */
     healthRestore?: number;
-    /** Optional relic reward (guaranteed from elite rooms) */
-    relic?: Relic;
 }
 
-/**
- * Serialized representation of a Room for save/load.
- * @interface
- */
-export interface RoomJSON {
-    /** Unique room identifier */
-    id: string;
-    /** Room type */
-    type: RoomType;
-    /** Dungeon level (1-20) */
-    level: number;
-    /** Current room state */
-    state: RoomState;
-    /** IDs of connected rooms */
-    connections: string[];
-    /** Room completion rewards */
-    reward: Reward;
-    /** Enemies in the room (if hostile) */
-    enemies?: Enemy[];
-    /** Interactable objects in the room */
-    interactables: Interactable[];
-    /** Flavor text description */
-    description: string;
-}
+/** Health a monster of this rating is expected to have in this game. */
+const TYPICAL_HEALTH = (cr: number) => 9 + cr * 13;
+
+/** Extra enemy health and damage per floor below the fourth. */
+const DEPTH_GROWTH = 0.045;
 
 /**
  * Reward multiplier constants for different room types.
@@ -117,7 +96,7 @@ export interface RoomJSON {
  */
 const REWARD_CONSTANTS = {
     /** Base gold reward per level */
-    BASE_GOLD: 50,
+    BASE_GOLD: 25,
     /** Base XP reward per level */
     BASE_XP: 100,
     /** Gold multiplier for treasure rooms */
@@ -335,13 +314,13 @@ export class Room {
      * const enemies = room.enemies; // Now populated
      * ```
      */
-    async ensureEnemiesLoaded(playerLevel: number = this.level): Promise<void> {
+    async ensureEnemiesLoaded(difficulty: Difficulty = 'normal'): Promise<void> {
         // Skip if already loaded or not a hostile room
         if (this.enemiesLoaded || !this.isHostileRoom()) {
             return;
         }
 
-        await this.populateEnemies(playerLevel);
+        await this.populateEnemies(difficulty);
         this.enemiesLoaded = true;
     }
 
@@ -444,10 +423,6 @@ export class Room {
             experience
         };
 
-        // Elite rooms guarantee a relic drop
-        if (this.type === RoomType.ELITE) {
-            reward.relic = cloneRelic(generateRandomRelic(this.level));
-        }
 
         return reward;
     }
@@ -502,118 +477,94 @@ export class Room {
         }
     }
 
-    /**
-     * Fetches and assigns enemies to this room from the D&D 5e API.
-     * Enemy count and difficulty scales with room type and level.
-     * Boss and Elite rooms always have exactly 1 enemy at full CR.
-     * 
-     * CR is adjusted based on enemy count to balance encounters:
-     * - 1 enemy: full CR (playerLevel)
-     * - 2 enemies: CR - 1 each
-     * - 3 enemies: CR - 2 each
-     * - etc.
-     * 
-     * @returns Promise that resolves when enemies are populated
-     */
-    async populateEnemies(playerLevel: number = this.level): Promise<void> {
+    /** Rolls this room's enemies. Strength depends on the floor, not on the player. */
+    async populateEnemies(difficulty: Difficulty = 'normal'): Promise<void> {
         if (!this.isHostileRoom()) return;
+        const rng = isRNGInitialized() ? getRNG() : null;
+        const solo = this.type !== RoomType.COMBAT;
+        const maxEnemies = Math.min(3, Math.floor(this.level / 3) + 1);
+        const count = solo ? 1 : rng ? rng.nextInt(1, maxEnemies) : 1 + Math.floor(Math.random() * maxEnemies);
 
-        // Generate 1-3 enemies based on room type
-        let count: number;
-        if (this.type === RoomType.BOSS || this.type === RoomType.ELITE) {
-            count = 1;
-        } else {
-            const maxEnemies = Math.floor(this.level / 3) + 1;
-            const baseCount = isRNGInitialized()
-                ? getRNG().nextInt(1, 3)
-                : Math.floor(Math.random() * 3) + 1;
-            count = Math.min(baseCount, maxEnemies);
+        // Walk the rating ladder rather than adding numbers: 1/8 -> 1/4 -> 1/2 -> 1 are single steps.
+        const ladder = [...new Set(FLOOR_CR)];
+        const floorCR = FLOOR_CR[Math.min(this.level, FLOOR_CR.length - 1)];
+        const step = ladder.indexOf(floorCR) + (this.type === RoomType.ELITE ? 1 : 0) - (count - 1) * 2;
+        const cr = ladder[Math.max(0, Math.min(ladder.length - 1, step))];
+
+        const { enemyHealth, enemyDamage } = DIFFICULTIES[difficulty];
+        // Heroes gather gear, relics and levels faster than the rating ladder climbs.
+        const depth = 1 + Math.max(0, this.level - 4) * DEPTH_GROWTH;
+        const enemies = await MonsterAPI.getRandomMonstersByCR(cr, count);
+        this.enemies = enemies.map(enemy => {
+            // Published monsters vary wildly within a rating; pull health toward what the floor calls for.
+            const typical = TYPICAL_HEALTH(cr);
+            const base = (enemy.maxHealth + typical * 2) / 3;
+            const role = this.type === RoomType.BOSS ? 1.5 : this.type === RoomType.ELITE ? 1.15 : 1;
+            const health = Math.max(4, Math.round(base * role * enemyHealth * depth));
+            return {
+                ...enemy,
+                health,
+                maxHealth: health,
+                defense: Math.min(enemy.defense, 12 + Math.floor(this.level / 3)),
+                damageMultiplier: enemyDamage * depth,
+                isBoss: this.type === RoomType.BOSS || undefined
+            };
+        });
+
+        if (this.type === RoomType.ELITE && this.enemies[0]) {
+            const elite = this.enemies[0];
+            const names = Object.keys(AFFIXES) as EnemyAffix[];
+            elite.affix = rng ? rng.choice(names) : names[Math.floor(Math.random() * names.length)];
+            if (elite.affix === 'armored') elite.defense += 3;
+            if (elite.affix === 'swift') elite.speed += 12;
         }
-
-        // Adjust CR based on enemy count to balance encounters
-        // More enemies = lower CR each, keeping total difficulty similar
-        const crAdjustment = count - 1; // 1 enemy = 0, 2 enemies = -1, 3 enemies = -2
-        const adjustedCR = Math.max(1, playerLevel - crAdjustment);
-
-        this.enemies = await MonsterAPI.getRandomMonstersByCR(adjustedCR, count);
+        const seen = new Map<string, number>();
+        for (const enemy of this.enemies) {
+            const n = (seen.get(enemy.name) ?? 0) + 1;
+            seen.set(enemy.name, n);
+            if (this.enemies.filter(e => e.name.replace(/ [ABC]$/, '') === enemy.name).length > 1 || n > 1) {
+                enemy.name = `${enemy.name} ${'ABC'[n - 1]}`;
+            }
+        }
     }
 
-    /**
-     * Populates interactable objects based on room type.
-     * Different room types have different interactable configurations.
-     * 
-     * @private
-     */
     private populateInteractables(): void {
         const rng = isRNGInitialized() ? getRNG() : null;
+        const chance = (p: number) => rng ? rng.chance(p) : Math.random() < p;
+        const add = (type: InteractableType, level = this.level) => {
+            const made = createInteractable(type, level);
+            this.interactables.push(made);
+            return made;
+        };
 
         switch (this.type) {
-            case RoomType.TREASURE:
-                // Treasure rooms always have 1-2 chests
-                const chestCount = rng ? rng.nextInt(1, 2) : Math.floor(Math.random() * 2) + 1;
-                for (let i = 0; i < chestCount; i++) {
-                    this.interactables.push(createInteractable(InteractableType.CHEST, this.level));
-                }
-                // 30% chance for a trap guarding the treasure
-                if (rng ? rng.chance(0.3) : Math.random() < 0.3) {
-                    this.interactables.push(createInteractable(InteractableType.TRAP, this.level));
-                }
+            case RoomType.TREASURE: {
+                // The hoard itself sits in the first chest.
+                const hoard = add(InteractableType.CHEST);
+                hoard.contents = this.reward.items;
+                hoard.gold = this.reward.gold;
+                if (chance(0.4)) add(InteractableType.CHEST);
+                if (chance(0.5)) add(InteractableType.TRAP);
                 break;
-
+            }
             case RoomType.COMBAT:
             case RoomType.ELITE:
-                // Combat rooms may have a chest (20% chance) or trap (15% chance)
-                if (rng ? rng.chance(0.2) : Math.random() < 0.2) {
-                    this.interactables.push(createInteractable(InteractableType.CHEST, this.level));
-                }
-                if (rng ? rng.chance(0.15) : Math.random() < 0.15) {
-                    this.interactables.push(createInteractable(InteractableType.TRAP, this.level));
+                if (chance(0.3)) {
+                    add(InteractableType.CHEST);
+                    if (chance(0.4)) add(InteractableType.TRAP);
                 }
                 break;
-
             case RoomType.BOSS:
-                // Boss rooms always have a chest after defeating the boss
-                this.interactables.push(createInteractable(InteractableType.CHEST, this.level + 2));
+                add(InteractableType.CHEST, this.level + 2);
                 break;
-
             case RoomType.REST:
-                // Rest rooms have an altar for blessings
-                this.interactables.push(createInteractable(InteractableType.ALTAR, this.level));
+                add(InteractableType.ALTAR);
                 break;
-
             case RoomType.SHOP:
-                // Shop rooms have an NPC merchant
-                this.interactables.push(createInteractable(InteractableType.NPC, this.level));
+                add(InteractableType.NPC);
                 break;
-
-            case RoomType.PUZZLE:
-                // Puzzle rooms have levers and possibly traps
-                const leverCount = rng ? rng.nextInt(1, 3) : Math.floor(Math.random() * 3) + 1;
-                for (let i = 0; i < leverCount; i++) {
-                    this.interactables.push(createInteractable(InteractableType.LEVER, this.level));
-                }
-                // 50% chance for traps in puzzle rooms
-                if (rng ? rng.chance(0.5) : Math.random() < 0.5) {
-                    this.interactables.push(createInteractable(InteractableType.TRAP, this.level));
-                }
-                break;
-
             case RoomType.EVENT:
-                // Event rooms have random interactables
-                const eventTypes = [
-                    InteractableType.CHEST,
-                    InteractableType.ALTAR,
-                    InteractableType.NPC,
-                    InteractableType.TRAP
-                ];
-                const eventType = rng
-                    ? rng.choice(eventTypes)
-                    : eventTypes[Math.floor(Math.random() * eventTypes.length)];
-                this.interactables.push(createInteractable(eventType, this.level));
-                break;
-
-            case RoomType.ENTRANCE:
-                // Entrance rooms are empty
+                add(chance(0.5) ? InteractableType.CHEST : InteractableType.ALTAR);
                 break;
         }
     }
@@ -649,27 +600,6 @@ export class Room {
      */
     hasAvailableInteractables(): boolean {
         return this.getAvailableInteractables().length > 0;
-    }
-
-    /**
-     * Returns an emoji icon representing this room type.
-     * Used for UI display purposes.
-     * 
-     * @returns An emoji string for UI display
-     */
-    getIcon(): string {
-        const icons: Record<RoomType, string> = {
-            [RoomType.ENTRANCE]: '🚪',
-            [RoomType.COMBAT]: '⚔️',
-            [RoomType.ELITE]: '👹',
-            [RoomType.TREASURE]: '💎',
-            [RoomType.REST]: '🔥',
-            [RoomType.SHOP]: '🏪',
-            [RoomType.EVENT]: '❓',
-            [RoomType.BOSS]: '💀',
-            [RoomType.PUZZLE]: '🔍'
-        };
-        return icons[this.type] || '?';
     }
 
     /**
@@ -751,25 +681,15 @@ export class Room {
         };
 
         const roomDescriptions = descriptions[this.type] || [`A ${depthAtmosphere} chamber stretches before you.`];
-        return pick(roomDescriptions);
+        return pick(roomDescriptions).replace(/\b([Aa]) (?=[aeiou])/g, '$1n ');
     }
 
-    /**
-     * Serializes the room to a JSON-compatible object.
-     * 
-     * @returns A RoomJSON object for persistence or transmission
-     */
-    toJSON(): RoomJSON {
-        return {
-            id: this.id,
-            type: this.type,
-            level: this.level,
-            state: this.state,
-            connections: this.connections,
-            reward: this.reward,
-            enemies: this.enemies,
-            interactables: this.interactables,
-            description: this.description
-        };
+    /** Plain copy of the room's state. Saves restore it with fromJSON. */
+    toJSON() {
+        return { ...this, enemies: this.enemies };
+    }
+
+    static fromJSON(data: object): Room {
+        return Object.assign(Object.create(Room.prototype), data);
     }
 }

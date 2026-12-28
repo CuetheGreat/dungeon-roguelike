@@ -102,7 +102,59 @@ export interface Enemy {
     abilityScores?: EnemyAbilityScores;
     /** Proficiency bonus (derived from CR in D&D) */
     proficiencyBonus?: number;
+    /** Elite trait, if any */
+    affix?: EnemyAffix;
+    /** Final boss: enrages at half health and shrugs off repeated stuns */
+    isBoss?: boolean;
+    enraged?: boolean;
+    /** Multiplies all damage dealt (difficulty, enrage) */
+    damageMultiplier?: number;
+    /** What this enemy will do on its next turn. Always visible to the player. */
+    intent?: EnemyIntent;
 }
+
+/** A telegraphed enemy action. */
+export interface EnemyIntent {
+    kind: 'attack' | 'heavy' | 'afflict' | 'guard';
+    name: string;
+    /** Damage multiplier relative to a plain attack */
+    power: number;
+    /** Status inflicted if the attack lands (see StatusEffectType) */
+    effect?: string;
+    duration?: number;
+}
+
+/** Traits that make an elite fight differently. */
+export type EnemyAffix = 'armored' | 'vampiric' | 'thorned' | 'swift' | 'venomous' | 'regenerating';
+
+export const AFFIXES: Record<EnemyAffix, { name: string; description: string }> = {
+    armored: { name: 'Armored', description: '+3 armor class.' },
+    vampiric: { name: 'Vampiric', description: 'Heals for half the damage it deals.' },
+    thorned: { name: 'Thorned', description: 'Weapon hits against it cost you 2 health plus 1 per 4 levels.' },
+    swift: { name: 'Swift', description: 'Acts before you and dodges one attack in ten.' },
+    venomous: { name: 'Venomous', description: 'Its plain attacks also poison.' },
+    regenerating: { name: 'Regenerating', description: 'Heals 4% of its health each turn.' },
+};
+
+type Move = Omit<EnemyIntent, 'kind'>;
+
+/** The signature move of each creature type. */
+export const SIGNATURE_MOVES: Record<EnemyType, Move> = {
+    [EnemyType.ABERRATION]: { name: 'Mind lash', power: 0.7, effect: 'weaken', duration: 2 },
+    [EnemyType.BEAST]: { name: 'Rending bite', power: 0.8, effect: 'bleed', duration: 3 },
+    [EnemyType.CELESTIAL]: { name: 'Searing light', power: 0.8, effect: 'burn', duration: 2 },
+    [EnemyType.CONSTRUCT]: { name: 'Crushing grip', power: 0.8, effect: 'slow', duration: 2 },
+    [EnemyType.DRAGON]: { name: 'Fire breath', power: 1.1, effect: 'burn', duration: 3 },
+    [EnemyType.ELEMENTAL]: { name: 'Elemental surge', power: 0.8, effect: 'burn', duration: 2 },
+    [EnemyType.FEY]: { name: 'Bewitch', power: 0.4, effect: 'weaken', duration: 3 },
+    [EnemyType.FIEND]: { name: 'Hellfire', power: 0.8, effect: 'burn', duration: 3 },
+    [EnemyType.GIANT]: { name: 'Ground slam', power: 0.9, effect: 'knockdown', duration: 1 },
+    [EnemyType.HUMANOID]: { name: 'Dirty trick', power: 0.6, effect: 'vulnerable', duration: 2 },
+    [EnemyType.MONSTROSITY]: { name: 'Venom sting', power: 0.7, effect: 'poison', duration: 3 },
+    [EnemyType.OOZE]: { name: 'Acid splash', power: 0.7, effect: 'vulnerable', duration: 3 },
+    [EnemyType.PLANT]: { name: 'Grasping roots', power: 0.6, effect: 'slow', duration: 3 },
+    [EnemyType.UNDEAD]: { name: 'Grave chill', power: 0.7, effect: 'weaken', duration: 2 },
+};
 
 /**
  * Response structure from the D&D 5e API for armor class.
@@ -185,71 +237,30 @@ export class MonsterAPIError extends Error {
     }
 }
 
-/**
- * Delay utility for rate limiting.
- * 
- * @param ms - Milliseconds to delay
- * @returns Promise that resolves after the delay
- * @private
- */
-function delay(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
+const API_TIMEOUT_MS = 4000;
+
+/** D&D speeds are in feet per round; players roll around 10-20, so scale to match. */
+export function toInitiative(feet: number): number {
+    return Math.round(feet / 3);
 }
 
 /**
- * Service for fetching enemy data from the D&D 5e API.
- * 
- * Implements caching and rate limiting to avoid 429 errors.
- * All methods are static - no instantiation required.
- * 
- * **Caching:**
- * - Individual monsters are cached by index name
- * - CR-based queries are cached by CR value
- * - Use clearCache() to free memory after dungeon generation
- * 
- * **Rate Limiting:**
- * - 100ms delay between API requests
- * - Cached requests skip the delay
- * 
+ * Fetches monsters from the D&D 5e API, with an in-memory cache.
+ * Falls back to the bundled monsters if the network is unavailable.
+ *
  * @see https://www.dnd5eapi.co/docs
- * 
- * @example
- * ```typescript
- * // Get a specific monster
- * const goblin = await MonsterAPI.getMonsterByName('goblin');
- * 
- * // Get monsters for a dungeon level
- * const enemies = await MonsterAPI.getMonstersForLevel(5, 3);
- * 
- * // Clear cache when done
- * MonsterAPI.clearCache();
- * ```
  */
 export class MonsterAPI {
     /** Base URL for the D&D 5e API monsters endpoint */
     private static readonly BASE_URL = 'https://www.dnd5eapi.co/api/2014/monsters';
     
-    /** Delay between API requests in milliseconds */
-    private static readonly REQUEST_DELAY_MS = 100;
     
     /** In-memory cache for monster data (keyed by monster index) */
     private static monsterCache: Map<string, Enemy> = new Map();
     
-    /** In-memory cache for monsters by CR (keyed by CR value) */
-    private static crCache: Map<number, Enemy[]> = new Map();
     
     /** In-memory cache for monster name lists by CR (lightweight, just indexes) */
     private static crNameListCache: Map<number, string[]> = new Map();
-
-    /**
-     * Clears all cached monster data.
-     * Useful for testing or freeing memory after dungeon generation.
-     */
-    static clearCache(): void {
-        this.monsterCache.clear();
-        this.crCache.clear();
-        this.crNameListCache.clear();
-    }
 
     /**
      * Fetches a monster by its index/name from the D&D 5e API.
@@ -276,7 +287,7 @@ export class MonsterAPI {
         
         let response: Response;
         try {
-            response = await fetch(`${this.BASE_URL}/${normalizedName}`);
+            response = await fetch(`${this.BASE_URL}/${normalizedName}`, { signal: AbortSignal.timeout(API_TIMEOUT_MS) });
         } catch (error) {
             throw new MonsterAPIError(
                 `Network error fetching monster: ${error instanceof Error ? error.message : 'Unknown error'}`,
@@ -327,7 +338,9 @@ export class MonsterAPI {
         const defense = data.armor_class?.[0]?.value ?? 10;
 
         // Extract attack bonus from first action with an attack, or default to 0
-        const attackPower = data.actions?.find(a => a.attack_bonus !== undefined)?.attack_bonus ?? 0;
+        // Some API creatures list no attack roll; give them one that fits their rating.
+        const attackPower = data.actions?.find(a => a.attack_bonus !== undefined)?.attack_bonus
+            ?? 3 + Math.floor((data.challenge_rating ?? 0) / 2);
 
         // Parse speed from walk speed string (e.g., "30 ft." -> 30)
         const speedString = data.speed?.walk ?? '30 ft.';
@@ -352,7 +365,7 @@ export class MonsterAPI {
 
         return {
             id: data.index,
-            name: data.name,
+            name: data.name.replace(/, .* Form$/, ''), // "Vampire, Bat Form" is just a vampire here
             health: data.hit_points,
             maxHealth: data.hit_points,
             attackPower,
@@ -360,7 +373,7 @@ export class MonsterAPI {
             experience: data.xp ?? 0,
             challengeRating: data.challenge_rating ?? 0,
             type,
-            speed,
+            speed: toInitiative(speed),
             imageUrl,
             abilityScores,
             proficiencyBonus: data.proficiency_bonus
@@ -395,272 +408,41 @@ export class MonsterAPI {
         return typeMap[apiType.toLowerCase()] ?? EnemyType.MONSTROSITY;
     }
 
-    /**
-     * Fetches multiple monsters by their names.
-     * Fetches sequentially with delays to avoid rate limiting.
-     * 
-     * @param names - Array of monster index names
-     * @returns A promise that resolves to an array of Enemy objects
-     * @throws {MonsterAPIError} If any fetch fails
-     */
-    static async getMonsters(names: string[]): Promise<Enemy[]> {
-        const enemies: Enemy[] = [];
-        
-        for (const name of names) {
-            const normalizedName = name.toLowerCase().replace(/\s+/g, '-');
-            
-            // Only delay if not cached
-            if (!this.monsterCache.has(normalizedName)) {
-                await delay(this.REQUEST_DELAY_MS);
-            }
-            
-            const enemy = await this.getMonsterByName(name);
-            enemies.push(enemy);
-        }
-        
-        return enemies;
-    }
-
-    /**
-     * Fetches just the list of monster names/indexes for a challenge rating.
-     * This is a lightweight call that doesn't fetch full monster details.
-     * Uses cache to avoid redundant API calls.
-     * 
-     * @param cr - The challenge rating to filter by
-     * @returns A promise that resolves to an array of monster index names
-     * @throws {MonsterAPIError} If the fetch fails
-     * @private
-     */
     private static async getMonsterNamesByCR(cr: number): Promise<string[]> {
-        // Check name list cache first
         const cached = this.crNameListCache.get(cr);
-        if (cached) {
-            return cached;
-        }
-        
-        let response: Response;
-        try {
-            await delay(this.REQUEST_DELAY_MS);
-            response = await fetch(`${this.BASE_URL}?challenge_rating=${cr}`);
-        } catch (error) {
-            throw new MonsterAPIError(
-                `Network error fetching monsters by CR: ${error instanceof Error ? error.message : 'Unknown error'}`
-            );
-        }
-
-        if (!response.ok) {
-            throw new MonsterAPIError(
-                `Failed to fetch monsters with CR ${cr}`,
-                response.status
-            );
-        }
-
-        let data: MonsterListResponse;
-        try {
-            data = await response.json() as MonsterListResponse;
-        } catch {
-            throw new MonsterAPIError(
-                'Failed to parse monster list response',
-                response.status
-            );
-        }
- 
-        const monsterNames = data.results.map(m => m.index);
-        
-        // Store in name list cache
-        this.crNameListCache.set(cr, monsterNames);
-        
-        return monsterNames;
+        if (cached) return cached;
+        const response = await fetch(`${this.BASE_URL}?challenge_rating=${cr}`, { signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+        if (!response.ok) throw new MonsterAPIError(`Failed to fetch monsters with CR ${cr}`, response.status);
+        const data = await response.json() as MonsterListResponse;
+        const names = data.results.map(m => m.index);
+        this.crNameListCache.set(cr, names);
+        return names;
     }
 
-    /**
-     * Fetches monsters filtered by challenge rating.
-     * Uses cache to avoid redundant API calls.
-     * Useful for populating rooms based on dungeon level.
-     * 
-     * @param cr - The challenge rating to filter by (e.g., 0.25, 0.5, 1, 2, etc.)
-     * @returns A promise that resolves to an array of Enemy objects matching the CR
-     * @throws {MonsterAPIError} If the fetch fails
-     */
-    static async getMonstersByCR(cr: number): Promise<Enemy[]> {
-        // Check CR cache first
-        const cachedCR = this.crCache.get(cr);
-        if (cachedCR) {
-            return cachedCR;
-        }
-        
-        // Get monster names (lightweight call)
-        const monsterNames = await this.getMonsterNamesByCR(cr);
- 
-        // Fetch full details for each monster in the list (with rate limiting)
-        const monsters = await this.getMonsters(monsterNames);
-        
-        // Store in CR cache
-        this.crCache.set(cr, monsters);
-        
-        return monsters;
-    }
+    /** Skip the network and use the bundled monsters (daily runs and tests). */
+    static localOnly = false;
+    /** Set after a failed request, so an offline player waits for one timeout, not one per room. */
+    private static offline = false;
 
-    /**
-     * Fetches monsters within a challenge rating range.
-     * Fetches sequentially to avoid rate limiting.
-     * Useful for scaling encounters based on dungeon level.
-     * 
-     * @param minCR - Minimum challenge rating (inclusive)
-     * @param maxCR - Maximum challenge rating (inclusive)
-     * @returns A promise that resolves to an array of Enemy objects within the CR range
-     * @throws {MonsterAPIError} If the fetch fails
-     */
-    static async getMonstersByCRRange(minCR: number, maxCR: number): Promise<Enemy[]> {
-        // D&D 5e CR values: 0, 0.125, 0.25, 0.5, 1, 2, 3, ... 30
-        const crValues = [0, 0.125, 0.25, 0.5, ...Array.from({ length: 30 }, (_, i) => i + 1)];
-        const validCRs = crValues.filter(cr => cr >= minCR && cr <= maxCR);
-
-        const allMonsters: Enemy[] = [];
-        
-        // Fetch sequentially to avoid rate limiting
-        for (const cr of validCRs) {
-            const monsters = await this.getMonstersByCR(cr);
-            allMonsters.push(...monsters);
-        }
-
-        return allMonsters;
-    }
-
-    /**
-     * Fetches random monsters matching the given challenge rating.
-     * Only fetches full details for the selected monsters (not the entire CR list).
-     * Uses seeded RNG for reproducible results.
-     * Falls back to local monster database if API fails.
-     * 
-     * @param cr - The challenge rating to filter by
-     * @param count - Number of monsters to fetch (default: 1)
-     * @returns A promise that resolves to an array of random Enemy objects matching the CR
-     */
+    /** Picks `count` random monsters of a challenge rating, each with its own id. */
     static async getRandomMonstersByCR(cr: number, count: number = 1): Promise<Enemy[]> {
-        try {
-            // Get just the monster names (lightweight - no full data fetch)
-            const monsterNames = await this.getMonsterNamesByCR(cr);
-            if (monsterNames.length === 0) {
-                // Fall back to local database if API returns no results
-                return this.getRandomMonstersFromLocalDB(cr, count);
+        if (!this.localOnly && !this.offline) {
+            try {
+                const names = await this.getMonsterNamesByCR(cr);
+                if (names.length > 0) {
+                    const picks = Array.from({ length: count }, () => isRNGInitialized()
+                        ? getRNG().choice(names)
+                        : names[Math.floor(Math.random() * names.length)]);
+                    const enemies = await Promise.all(picks.map(name => this.getMonsterByName(name)));
+                    return enemies.map(enemy => ({ ...enemy, id: `${enemy.id}-${crypto.randomUUID().slice(0, 8)}` }));
+                }
+            } catch (error) {
+                console.warn('Monster API unavailable, using bundled monsters for the rest of the session:', error);
+                this.offline = true;
             }
-            
-            // Randomly select 'count' monster names
-            const selectedNames: string[] = [];
-            const rng = isRNGInitialized() ? getRNG() : null;
-            
-            for (let i = 0; i < count && monsterNames.length > 0; i++) {
-                const randomIndex = rng 
-                    ? rng.nextInt(0, monsterNames.length - 1)
-                    : Math.floor(Math.random() * monsterNames.length);
-                selectedNames.push(monsterNames[randomIndex]);
-            }
-            
-            // Only fetch full details for the selected monsters
-            const enemies = await this.getMonsters(selectedNames);
-            
-            // Give each enemy a unique instance ID
-            return enemies.map(enemy => ({
-                ...enemy,
-                id: `${enemy.id}-${crypto.randomUUID().slice(0, 8)}`
-            }));
-        } catch (error) {
-            // API failed - fall back to local database
-            console.warn('Monster API failed, using local fallback:', error);
-            return this.getRandomMonstersFromLocalDB(cr, count);
         }
-    }
-
-    /**
-     * Gets random monsters from the local fallback database.
-     * Used when the API is unavailable or fails.
-     * 
-     * @param cr - The challenge rating to filter by
-     * @param count - Number of monsters to get
-     * @returns Array of Enemy objects from local database
-     */
-    private static getRandomMonstersFromLocalDB(cr: number, count: number): Enemy[] {
-        // Dynamic import to avoid circular dependencies
-        const { getRandomLocalMonsters } = require('./monsterDatabase');
-        const rng = isRNGInitialized() ? getRNG() : null;
-        return getRandomLocalMonsters(cr, count, rng);
-    }
-
-    /**
-     * Fetches random monsters for a room based on dungeon level.
-     * Maps dungeon level to appropriate challenge ratings.
-     * Uses seeded RNG for reproducible results.
-     * 
-     * **Level to CR mapping:**
-     * - Level 1-2: CR 0-0.5 (easy encounters)
-     * - Level 3-4: CR 0.5-2
-     * - Level 5-6: CR 2-4
-     * - Level 7-10: CR 4-7
-     * - Level 11-15: CR 7-12
-     * - Level 16-20: CR 12-20
-     * 
-     * @param level - The dungeon level (1-20+)
-     * @param count - Number of enemies to generate (default: 1-3 based on level)
-     * @returns A promise that resolves to an array of Enemy objects appropriate for the level
-     * 
-     * @example
-     * ```typescript
-     * // Get 3 enemies for dungeon level 5
-     * const enemies = await MonsterAPI.getMonstersForLevel(5, 3);
-     * ```
-     */
-    static async getMonstersForLevel(level: number, count?: number): Promise<Enemy[]> {
-        // Map dungeon level to CR range
-        const crRanges: Record<number, [number, number]> = {
-            1: [0, 0.5],
-            2: [0.25, 1],
-            3: [0.5, 2],
-            4: [1, 3],
-            5: [2, 4],
-            6: [2, 5],
-            7: [3, 6],
-            8: [4, 7],
-            9: [4, 8],
-            10: [5, 9],
-            11: [6, 10],
-            12: [7, 11],
-            13: [8, 12],
-            14: [9, 13],
-            15: [10, 14],
-            16: [11, 16],
-            17: [12, 17],
-            18: [13, 18],
-            19: [14, 19],
-            20: [15, 20]
-        };
-
-        const clampedLevel = Math.min(Math.max(level, 1), 20);
-        const [minCR, maxCR] = crRanges[clampedLevel];
-
-        const availableMonsters = await this.getMonstersByCRRange(minCR, maxCR);
-        
-        if (availableMonsters.length === 0) {
-            return [];
-        }
-
-        // Determine enemy count if not specified
-        const enemyCount = count ?? Math.min(1 + Math.floor(level / 5), 4);
-
-        // Select random monsters from the available pool using seeded RNG
-        const selected: Enemy[] = [];
-        const rng = isRNGInitialized() ? getRNG() : null;
-        
-        for (let i = 0; i < enemyCount && availableMonsters.length > 0; i++) {
-            const randomIndex = rng 
-                ? rng.nextInt(0, availableMonsters.length - 1)
-                : Math.floor(Math.random() * availableMonsters.length);
-            // Create a copy with fresh health values
-            const monster = { ...availableMonsters[randomIndex] };
-            monster.id = `${monster.id}-${crypto.randomUUID().slice(0, 8)}`;
-            selected.push(monster);
-        }
-
-        return selected;
+        // Dynamic because monsterDatabase imports EnemyType from this file.
+        const { getRandomLocalMonsters } = await import('./monsterDatabase');
+        return getRandomLocalMonsters(cr, count, isRNGInitialized() ? getRNG() : undefined);
     }
 }

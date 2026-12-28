@@ -11,20 +11,6 @@ vi.mock('../../src/entities/enemy', async (importOriginal) => {
         ...actual,
         MonsterAPI: {
             ...actual.MonsterAPI,
-            getMonstersForLevel: vi.fn().mockResolvedValue([
-                {
-                    id: 'test-goblin',
-                    name: 'Test Goblin',
-                    health: 10,
-                    maxHealth: 10,
-                    attackPower: 3,
-                    defense: 12,
-                    experience: 50,
-                    challengeRating: 0.25,
-                    type: 'humanoid',
-                    speed: 30
-                }
-            ]),
             getRandomMonstersByCR: vi.fn().mockResolvedValue([
                 {
                     id: 'test-goblin-1',
@@ -378,27 +364,6 @@ describe('Room', () => {
 
             // NPC should still be available
             expect(room.getAvailableInteractables()).toContain(npc);
-        });
-    });
-
-    describe('getIcon()', () => {
-        it('should return correct icon for each room type', async () => {
-            const testCases: [RoomType, string][] = [
-                [RoomType.ENTRANCE, '🚪'],
-                [RoomType.COMBAT, '⚔️'],
-                [RoomType.ELITE, '👹'],
-                [RoomType.TREASURE, '💎'],
-                [RoomType.REST, '🔥'],
-                [RoomType.SHOP, '🏪'],
-                [RoomType.EVENT, '❓'],
-                [RoomType.BOSS, '💀'],
-                [RoomType.PUZZLE, '🔍']
-            ];
-
-            for (const [roomType, expectedIcon] of testCases) {
-                const room = Room.create(roomType, 1);
-                expect(room.getIcon()).toBe(expectedIcon);
-            }
         });
     });
 

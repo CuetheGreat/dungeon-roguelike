@@ -13,9 +13,13 @@
  * @module integration/dungeonGenerator
  */
 
-import { Room, RoomState, RoomType} from "../dungeon/room";
+import { Room, RoomState, RoomType } from "../dungeon/room";
 import { Seed, initializeRNG } from "../game/seed";
-import { DungeonLayer } from "../game/seed";
+import type { DungeonLayer } from "../types/dungeon";
+import { TOTAL_FLOORS } from "../game/constants";
+
+/** How often two branches move on in step instead of splitting or merging. */
+const CONVERGENCE_RATE = 0.35;
 
 /**
  * Procedural dungeon generator that creates interconnected room layouts.
@@ -33,7 +37,7 @@ import { DungeonLayer } from "../game/seed";
  * @example
  * ```typescript
  * const generator = new DungeonGenerator('my-seed');
- * const rooms = await generator.generate(20, 3, 0.3);
+ * const rooms = await generator.generate();
  * const layers = generator.getLayers();
  * ```
  */
@@ -67,20 +71,15 @@ export class DungeonGenerator {
      * 
      * @param totalLevels - Total number of dungeon levels (default: 20)
      * @param branchingFactor - Maximum rooms per level (default: 3)
-     * @param convergenceRate - Rate at which paths merge (0-1, default: 0.3)
      * @returns Array of all generated rooms
      * 
      * @example
      * ```typescript
      * // Generate a 20-level dungeon with up to 3 rooms per level
-     * const rooms = generator.generate(20, 3, 0.3);
+     * const rooms = generator.generate();
      * ```
      */
-    generate(
-        totalLevels: number = 20,
-        branchingFactor: number = 3,
-        convergenceRate: number = 0.3
-    ): Room[] {
+    generate(totalLevels: number = TOTAL_FLOORS, branchingFactor: number = 4): Room[] {
         this.rooms = [];
         this.layers = [];
 
@@ -88,7 +87,7 @@ export class DungeonGenerator {
         this.createEntrance();
 
         for (let level = 2; level < totalLevels; level++) {
-            this.generateLevel(level, branchingFactor, convergenceRate);
+            this.generateLevel(level, branchingFactor);
         }
         this.createBoss(totalLevels);
         this.placeSpecialRooms();
@@ -115,14 +114,9 @@ export class DungeonGenerator {
      * 
      * @param level - The level number to generate
      * @param branchingFactor - Maximum rooms allowed at this level
-     * @param convergenceRate - Probability of creating extra connections
      * @private
      */
-    private generateLevel(
-        level: number,
-        branchingFactor: number,
-        convergenceRate: number
-    ): void {
+    private generateLevel(level: number, branchingFactor: number): void {
         const previousLayer = this.layers[this.layers.length - 1];
         const currentLayerRooms: Room[] = [];
 
@@ -139,187 +133,46 @@ export class DungeonGenerator {
             this.rooms.push(room);
         }
 
-        this.connectLayers(previousLayer.rooms, currentLayerRooms, convergenceRate);
+        this.connectLayers(previousLayer.rooms, currentLayerRooms);
         this.layers.push({ level, rooms: currentLayerRooms });
     }
 
-    /**
-     * Calculates how many rooms should be at a given level.
-     * 
-     * The algorithm:
-     * - Early game (1-5): Gradual growth
-     * - Mid game (6-10): More aggressive expansion
-     * - Late game (15+): Narrowing toward boss
-     * - Final levels: Converge to single path
-     * 
-     * @param level - Current dungeon level
-     * @param branchingFactor - Maximum rooms allowed
-     * @param previousRoomCount - Number of rooms in previous level
-     * @param maxLevel - Maximum dungeon level (default: 20)
-     * @returns Number of rooms for this level
-     * @private
-     */
-    private calculateRoomCount(
-        level: number,
-        branchingFactor: number,
-        previousRoomCount: number,
-        maxLevel: number = 20
-    ): number {
-        const levelsRemaining = maxLevel - level;
-
-        // Early game (levels 1-5): gradual growth
-        if (level <= 5) {
-            return Math.min(branchingFactor, previousRoomCount + this.rng.nextInt(0, 1));
-        }
-
-        // Mid game: expand more aggressively
-        if (level <= 10) {
-            return Math.min(branchingFactor, previousRoomCount + this.rng.nextInt(0, 2));
-        }
-
-        // Approaching boss (last 5 levels): start narrowing
-        if (levelsRemaining <= 5) {
-            // More aggressive narrowing as you get closer
-            if (levelsRemaining <= 2) {
-                return Math.max(1, previousRoomCount - this.rng.nextInt(1, 2));
-            }
-            return Math.max(2, previousRoomCount - this.rng.nextInt(0, 1));
-        }
-
-        // Late-mid game: fluctuate/plateau
-        return Math.max(2, previousRoomCount + this.rng.nextInt(-1, 1));
+    private calculateRoomCount(level: number, branchingFactor: number, previous: number): number {
+        // Fan out from the entrance, stay wide, then funnel toward the boss.
+        const max = level === 2 || level === TOTAL_FLOORS - 1 ? 2 : branchingFactor;
+        return Math.max(2, Math.min(max, previous + this.rng.nextInt(-1, 1)));
     }
 
-    /**
-     * Selects a room type based on dungeon progression.
-     * 
-     * Room type probabilities vary by stage:
-     * - Stage 1 (0-30%): 70% combat, 15% treasure, 8% rest, 7% event
-     * - Stage 2 (30-70%): 60% combat, 12% elite, 10% treasure, 8% shop, 6% rest, 4% puzzle
-     * - Stage 3 (70-100%): 50% combat, 20% elite, 12% treasure, 10% puzzle, 8% event
-     * 
-     * @param level - Current dungeon level (1-20)
-     * @returns The selected RoomType
-     * @private
-     */
     private selectRoomType(level: number): RoomType {
-        const progress = level / 20;
-        const rand = this.rng.nextFloat();
-
-        // Stage 1 (levels 0-5): 70% combat
-        if (progress < 0.3) {
-            if (rand < 0.70) return RoomType.COMBAT;
-            if (rand < 0.85) return RoomType.TREASURE;
-            if (rand < 0.93) return RoomType.REST;
-            return RoomType.EVENT;
+        const weights: [RoomType, number][] =
+            level <= 5 ? [[RoomType.COMBAT, 62], [RoomType.EVENT, 14], [RoomType.TREASURE, 10], [RoomType.PUZZLE, 8], [RoomType.REST, 6]]
+            : level <= 13 ? [[RoomType.COMBAT, 48], [RoomType.ELITE, 14], [RoomType.EVENT, 12], [RoomType.TREASURE, 9], [RoomType.PUZZLE, 8], [RoomType.SHOP, 5], [RoomType.REST, 4]]
+            : [[RoomType.COMBAT, 44], [RoomType.ELITE, 22], [RoomType.EVENT, 11], [RoomType.TREASURE, 10], [RoomType.PUZZLE, 7], [RoomType.REST, 6]];
+        let roll = this.rng.nextFloat() * weights.reduce((sum, [, w]) => sum + w, 0);
+        for (const [type, weight] of weights) {
+            roll -= weight;
+            if (roll < 0) return type;
         }
-
-        // Stage 2 (levels 6-13): 60% combat
-        if (progress < 0.7) {
-            if (rand < 0.60) return RoomType.COMBAT;
-            if (rand < 0.72) return RoomType.ELITE;
-            if (rand < 0.82) return RoomType.TREASURE;
-            if (rand < 0.90) return RoomType.SHOP;
-            if (rand < 0.96) return RoomType.REST;
-            return RoomType.PUZZLE;
-        }
-
-        // Stage 3 (levels 14-19): 50% combat
-        if (rand < 0.50) return RoomType.COMBAT;
-        if (rand < 0.70) return RoomType.ELITE;
-        if (rand < 0.82) return RoomType.TREASURE;
-        if (rand < 0.92) return RoomType.PUZZLE;
-        return RoomType.EVENT;
+        return RoomType.COMBAT;
     }
 
     /**
-     * Creates connections between two adjacent dungeon layers.
-     * 
-     * Connection algorithm:
-     * 1. First pass: Every room in fromLayer gets at least one forward connection
-     * 2. Second pass: Add extra connections based on convergence rate
-     * 3. Third pass: Ensure every room in toLayer has at least one incoming connection
-     * 
-     * @param fromRooms - Rooms in the previous layer
-     * @param toRooms - Rooms in the current layer
-     * @param convergenceRate - Probability of creating extra connections
-     * @private
+     * Walks both layers left to right, linking as it goes. Every room gets a way in and a
+     * way out, and no two passages cross, which keeps the map readable.
      */
-    private connectLayers(
-        fromRooms: Room[],
-        toRooms: Room[],
-        convergenceRate: number
-    ): void {
-        const connectedToRooms = new Set<string>();
-        const connectedFromRooms = new Set<string>();
-
-        // First pass: give each fromRoom at least one forward connection
-        for (const fromRoom of fromRooms) {
-            const targetRoom = this.rng.choice(toRooms);
-            fromRoom.connectTo(targetRoom);
-            connectedToRooms.add(targetRoom.id);
-            connectedFromRooms.add(fromRoom.id);
+    private connectLayers(fromRooms: Room[], toRooms: Room[]): void {
+        let from = 0;
+        let to = 0;
+        fromRooms[0].connectTo(toRooms[0]);
+        while (from < fromRooms.length - 1 || to < toRooms.length - 1) {
+            const canFrom = from < fromRooms.length - 1;
+            const canTo = to < toRooms.length - 1;
+            const roll = this.rng.nextFloat();
+            if (canFrom && canTo && roll < CONVERGENCE_RATE) { from++; to++; }
+            else if (canTo && (!canFrom || roll < (1 + CONVERGENCE_RATE) / 2)) to++;
+            else from++;
+            fromRooms[from].connectTo(toRooms[to]);
         }
-
-        // Second pass: add extra connections based on branching preferences
-        for (const fromRoom of fromRooms) {
-            const connectionCount = this.calculateConnections(
-                fromRooms.length,
-                toRooms.length,
-                convergenceRate
-            );
-
-            // Already has 1 connection, add more if needed
-            const additionalConnections = connectionCount - 1;
-            
-            for (let i = 0; i < additionalConnections; i++) {
-                // Prefer rooms not yet connected to
-                const availableRooms = toRooms.filter(
-                    r => !fromRoom.connections.includes(r.id)
-                );
-                
-                if (availableRooms.length > 0) {
-                    const targetRoom = this.rng.choice(availableRooms);
-                    fromRoom.connectTo(targetRoom);
-                    connectedToRooms.add(targetRoom.id);
-                }
-            }
-        }
-
-        // Third pass: ensure all toRooms have at least one incoming connection
-        for (const toRoom of toRooms) {
-            if (!connectedToRooms.has(toRoom.id)) {
-                const fromRoom = this.rng.choice(fromRooms);
-                fromRoom.connectTo(toRoom);
-            }
-        }
-    }
-
-    /**
-     * Calculates how many connections a room should have to the next layer.
-     * 
-     * @param fromCount - Number of rooms in the source layer
-     * @param toCount - Number of rooms in the target layer
-     * @param convergenceRate - Base probability for extra connections
-     * @returns Number of connections (1 or 2)
-     * @private
-     */
-    private calculateConnections(
-        fromCount: number,
-        toCount: number,
-        convergenceRate: number
-    ): number {
-        let connections = 1;
-
-        if (toCount > fromCount) {
-            connections = this.rng.nextFloat() < 0.5 ? 1 : 2;
-        } else if (toCount < fromCount) {
-            connections = 1;
-        } else {
-            connections = this.rng.nextFloat() < convergenceRate ? 2 : 1;
-        }
-
-        return connections;
     }
 
     /**
@@ -340,43 +193,30 @@ export class DungeonGenerator {
         this.layers.push({ level, rooms: [boss] });
     }
 
-    /**
-     * Places guaranteed special rooms at specific intervals.
-     * 
-     * Special room placement:
-     * - Rest rooms: Every 5 levels (5, 10, 15)
-     * - Shop room: Random level between 10-15
-     * - Treasure room: Random level between 3-8
-     * 
-     * @private
-     */
+    /** Guarantees a fair spread of shops, treasure, elites and campfires on every seed. */
     private placeSpecialRooms(): void {
-        const restInterval = 5
-        for (let level = restInterval; level < 20; level += restInterval) {
-            const layer = this.layers[level - 1];
-            if (layer && layer.rooms.length > 0) {
-                const room = this.rng.choice(layer.rooms);
-                if (room.type === RoomType.COMBAT) {
-                    room.type = RoomType.REST;
-                }
-            }
-        }
-
-        const shopLevel = this.rng.nextInt(10, 15);
-        const shopLayer = this.layers[shopLevel - 1];
-        if(shopLayer){
-            const room = this.rng.choice(shopLayer.rooms);
-            room.type = RoomType.SHOP;
-        }
-
-        const treasureLevel = this.rng.nextInt(3, 8);
-        const treasureLayer = this.layers[treasureLevel - 1];
-        if (treasureLayer) {
-            const room = this.rng.choice(treasureLayer.rooms);
-            if (room.type !== RoomType.REST) {
-                room.type = RoomType.TREASURE;
-            }
-        }
+        const place = (level: number, type: RoomType) => {
+            const candidates = this.layers[level - 1].rooms.filter(r => r.type === RoomType.COMBAT);
+            if (candidates.length === 0) return;
+            const old = this.rng.choice(candidates);
+            // A new room, not a relabelled one: type decides contents and rewards.
+            const room = Room.create(type, level);
+            const swap = (id: string) => (id === old.id ? room.id : id);
+            for (const other of this.rooms) other.connections = other.connections.map(swap);
+            room.connections = old.connections;
+            this.rooms[this.rooms.indexOf(old)] = room;
+            const layer = this.layers[level - 1].rooms;
+            layer[layer.indexOf(old)] = room;
+        };
+        place(this.rng.nextInt(3, 4), RoomType.TREASURE);
+        place(5, RoomType.REST);
+        place(this.rng.nextInt(6, 7), RoomType.SHOP);
+        place(this.rng.nextInt(8, 9), RoomType.ELITE);
+        place(10, RoomType.REST);
+        place(this.rng.nextInt(12, 13), RoomType.SHOP);
+        place(15, RoomType.REST);
+        place(18, RoomType.SHOP);
+        place(19, RoomType.REST);
     }
 
     /**

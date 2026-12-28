@@ -97,28 +97,28 @@ const WEAPON_TEMPLATES = [
     {
         name: 'Blade of the Fallen',
         description: 'A sword that whispers of ancient battles',
-        damage: { dice: '2d6', bonus: 3, type: DamageType.SLASHING },
+        damage: { dice: '2d6+3', type: DamageType.SLASHING },
         stats: { attack: 4, critChance: 5 },
         rarity: ItemRarity.RARE,
     },
     {
         name: 'Thunderstrike Mace',
         description: 'Crackles with barely contained lightning',
-        damage: { dice: '1d10', bonus: 4, type: DamageType.BLUDGEONING },
+        damage: { dice: '1d10+4', type: DamageType.BLUDGEONING },
         stats: { attack: 5 },
         rarity: ItemRarity.RARE,
     },
     {
         name: 'Shadowfang Dagger',
         description: 'Seems to drink in the light around it',
-        damage: { dice: '1d6', bonus: 2, type: DamageType.PIERCING },
+        damage: { dice: '1d6+2', type: DamageType.PIERCING },
         stats: { attack: 2, speed: 5, critChance: 10 },
         rarity: ItemRarity.RARE,
     },
     {
         name: 'Infernal Greataxe',
         description: 'Burns with hellfire that never dies',
-        damage: { dice: '2d8', bonus: 5, type: DamageType.FIRE },
+        damage: { dice: '2d8+5', type: DamageType.FIRE },
         stats: { attack: 6 },
         rarity: ItemRarity.VERY_RARE,
     },
@@ -129,25 +129,25 @@ const ARMOR_TEMPLATES = [
     {
         name: 'Dragonscale Mail',
         description: 'Forged from the scales of an ancient dragon',
-        stats: { defense: 6, maxHealth: 20 },
+        armorClass: 14, stats: { defense: 3, maxHealth: 20 },
         rarity: ItemRarity.RARE,
     },
     {
         name: 'Cloak of Shadows',
         description: 'Makes you harder to hit',
-        stats: { defense: 3, speed: 8 },
+        armorClass: 12, stats: { defense: 2, speed: 8 },
         rarity: ItemRarity.RARE,
     },
     {
         name: 'Platemail of the Guardian',
         description: 'Heavy but nearly impenetrable',
-        stats: { defense: 8, speed: -2 },
+        armorClass: 16, dexBonus: false, stats: { defense: 3, speed: -2 },
         rarity: ItemRarity.RARE,
     },
     {
         name: 'Robes of the Archmage',
         description: 'Woven with threads of pure magic',
-        stats: { defense: 2, maxMana: 30, mana: 15 },
+        armorClass: 12, stats: { defense: 2, maxMana: 30 },
         rarity: ItemRarity.VERY_RARE,
     },
 ];
@@ -185,7 +185,7 @@ const EVENT_DESCRIPTIONS = {
         'A weathered statue seems to watch you with knowing eyes...',
     ],
     chest: [
-        'You discover a ornate chest hidden in the shadows...',
+        'You discover an ornate chest hidden in the shadows...',
         'A golden coffer sits atop a stone pedestal...',
         'An ancient lockbox bears strange runes...',
     ],
@@ -207,15 +207,16 @@ const EVENT_DESCRIPTIONS = {
  * @param level - Current dungeon level (1-20)
  * @returns A generated MysteriousEvent
  */
-export function generateMysteriousEvent(level: number): MysteriousEvent {
+export function generateMysteriousEvent(level: number, blessed = false): MysteriousEvent {
     const rng = isRNGInitialized() ? getRNG() : null;
     const random = () => rng ? rng.nextFloat() : Math.random();
-    const choice = <T>(arr: T[]): T => arr[Math.floor(random() * arr.length)];
+    const choice = <T>(arr: readonly T[]): T => arr[Math.floor(random() * arr.length)];
     
     // Determine outcome type based on weighted probabilities
     // Higher levels have slightly better odds for good outcomes
     const levelBonus = Math.min(level / 40, 0.15); // Max 15% bonus at level 20
-    const roll = random();
+    // An offering rules out curses.
+    const roll = random() * (blessed ? 0.85 : 1);
     
     let outcomeType: EventOutcomeType;
     if (roll < 0.20 + levelBonus) {
@@ -226,7 +227,7 @@ export function generateMysteriousEvent(level: number): MysteriousEvent {
         outcomeType = EventOutcomeType.POTION;
     } else if (roll < 0.65 + levelBonus) {
         outcomeType = EventOutcomeType.BUFF;
-    } else if (roll < 0.75) {
+    } else if (roll < 0.75 + levelBonus / 2) {
         outcomeType = EventOutcomeType.GOLD;
     } else if (roll < 0.85) {
         outcomeType = EventOutcomeType.HEAL;
@@ -236,7 +237,7 @@ export function generateMysteriousEvent(level: number): MysteriousEvent {
         outcomeType = EventOutcomeType.DAMAGE;
     }
     
-    const outcome = generateOutcome(outcomeType, level, choice);
+    const outcome = generateOutcome(outcomeType, level, choice, random);
     const eventType = choice(['altar', 'chest', 'spirit'] as const);
     const description = choice(EVENT_DESCRIPTIONS[eventType]);
     
@@ -265,7 +266,8 @@ function getEventTitle(type: 'altar' | 'chest' | 'spirit'): string {
 function generateOutcome(
     type: EventOutcomeType,
     level: number,
-    choice: <T>(arr: T[]) => T
+    choice: <T>(arr: readonly T[]) => T,
+    random: () => number
 ): EventOutcome {
     switch (type) {
         case EventOutcomeType.BUFF: {
@@ -319,6 +321,8 @@ function generateOutcome(
             const template = choice(ARMOR_TEMPLATES);
             const item = createItem({
                 id: `event-armor-${crypto.randomUUID()}`,
+                armorClass: template.armorClass,
+                dexBonus: 'dexBonus' in template ? template.dexBonus : true,
                 name: template.name,
                 type: ItemType.ARMOR,
                 slot: ItemSlot.ARMOR,
@@ -362,7 +366,7 @@ function generateOutcome(
         }
         
         case EventOutcomeType.GOLD: {
-            const goldAmount = 50 + Math.floor(level * 15 * (0.8 + Math.random() * 0.4));
+            const goldAmount = 50 + Math.floor(level * 15 * (0.8 + random() * 0.4));
             return {
                 type: EventOutcomeType.GOLD,
                 name: 'Gold Cache',
@@ -373,7 +377,7 @@ function generateOutcome(
         }
         
         case EventOutcomeType.HEAL: {
-            const healPercent = 0.3 + Math.random() * 0.2; // 30-50% heal
+            const healPercent = 0.3 + random() * 0.2; // 30-50% heal
             return {
                 type: EventOutcomeType.HEAL,
                 name: 'Healing Light',
@@ -384,7 +388,7 @@ function generateOutcome(
         }
         
         case EventOutcomeType.DAMAGE: {
-            const damagePercent = 0.1 + Math.random() * 0.15; // 10-25% damage
+            const damagePercent = 0.1 + random() * 0.15; // 10-25% damage
             return {
                 type: EventOutcomeType.DAMAGE,
                 name: 'Dark Curse',
@@ -395,28 +399,3 @@ function generateOutcome(
         }
     }
 }
-
-/**
- * Gets a display message for the event outcome.
- */
-export function getOutcomeMessage(outcome: EventOutcome): string {
-    switch (outcome.type) {
-        case EventOutcomeType.BUFF:
-            return `${outcome.name} - ${outcome.description} (+${Object.entries(outcome.statBonus || {}).map(([k, v]) => `${v} ${k}`).join(', ')} for ${outcome.duration} turns)`;
-        case EventOutcomeType.DEBUFF:
-            return `${outcome.name} - ${outcome.description} (${Object.entries(outcome.statBonus || {}).map(([k, v]) => `${v} ${k}`).join(', ')} for ${outcome.duration} turns)`;
-        case EventOutcomeType.WEAPON:
-        case EventOutcomeType.ARMOR:
-        case EventOutcomeType.POTION:
-            return outcome.description;
-        case EventOutcomeType.GOLD:
-            return outcome.description;
-        case EventOutcomeType.HEAL:
-            return outcome.description;
-        case EventOutcomeType.DAMAGE:
-            return outcome.description;
-        default:
-            return outcome.description;
-    }
-}
-

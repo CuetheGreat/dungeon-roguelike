@@ -1,34 +1,39 @@
 {
   "name": "dungeon-roguelike",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "A turn-based dungeon roguelike game",
-  "main": "index.js",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest",
-    "start:legacy": "npx tsx src/main.ts",
-    "build:legacy": "esbuild src/ui/webEntry.ts --bundle --outfile=public/game.js --minify --format=esm",
-    "serve:legacy": "npx serve public"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
-  "keywords": ["roguelike", "dungeon", "game", "typescript", "react"],
+  "keywords": [
+    "roguelike",
+    "dungeon",
+    "game",
+    "typescript",
+    "react"
+  ],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "@fontsource-variable/grenze-gotisch": "^5.3.0",
+    "@fontsource/alegreya-sans": "^5.3.0",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^25.0.3",
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^4.5.2",
-    "esbuild": "^0.24.0",
-    "serve": "^14.2.4",
-    "typescript": "^5.9.3",
-    "vite": "^6.3.5",
-    "vitest": "^3.2.4"
-  }
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  },
+  "private": true
 }

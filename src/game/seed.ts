@@ -8,8 +8,6 @@
  * @module game/seed
  */
 
-// Re-export DungeonLayer from types for backwards compatibility
-export type { DungeonLayer } from '../types/dungeon';
 
 /**
  * Seeded random number generator using a variant of the Mulberry32 algorithm.
@@ -57,6 +55,11 @@ export class Seed {
         return Math.abs(hash)
     }
 
+    /** Internal state, so a saved run continues with the same rolls. */
+    getState(): number {
+        return this.seed;
+    }
+
     /**
      * Generates the next raw 32-bit unsigned integer in the sequence.
      * This is the core RNG function using Mulberry32 algorithm.
@@ -76,7 +79,8 @@ export class Seed {
      * @returns A float in the range [0, 1)
      */
     nextFloat(): number {
-        return this.next() / 0xFFFFFFFF;
+        // 2^32, not 2^32-1: the result must stay below 1 or choice() can run off the end.
+        return this.next() / 0x100000000;
     }
 
     /**
@@ -188,7 +192,7 @@ let globalRNG: Seed | null = null;
  * // Now all calls to getRNG() will use this seed
  * ```
  */
-export function initializeRNG(seed: string): Seed {
+export function initializeRNG(seed: string | number): Seed {
     globalRNG = new Seed(seed);
     return globalRNG;
 }
@@ -214,27 +218,4 @@ export function getRNG(): Seed {
  */
 export function isRNGInitialized(): boolean {
     return globalRNG !== null;
-}
-
-/**
- * Generates a random alphanumeric string of the specified length.
- * Uses the global RNG if initialized, otherwise uses Math.random().
- * 
- * @param length - The length of the string to generate
- * @returns A random string containing lowercase letters, numbers, underscores, and hyphens
- * 
- * @example
- * ```typescript
- * const sessionId = generateRandomString(16); // e.g., 'a3b_k9-x2m4n7p1'
- * ```
- */
-export function generateRandomString(length: number): string {
-    const characters = 'abcdefghijklmnopqrstuvwxyz0123456789_-'.split('');
-    if (isRNGInitialized()) {
-        return Array.from({ length }, () => getRNG().choice(characters)).join('');
-    }
-    // Fallback to Math.random() if RNG not initialized
-    return Array.from({ length }, () => 
-        characters[Math.floor(Math.random() * characters.length)]
-    ).join('');
 }

@@ -23,7 +23,7 @@ function createTestEnemy(overrides: Partial<Enemy> = {}): Enemy {
         experience: 50,
         challengeRating: 0.25,
         type: EnemyType.HUMANOID,
-        speed: 20,
+        speed: 5, // slower than any player, so the player acts first
         ...overrides
     };
 }
@@ -72,8 +72,6 @@ describe('CombatEngine', () => {
 
     describe('turn order', () => {
         it('should order combatants by speed (highest first)', () => {
-            // Player speed: 25 (Fighter base)
-            // Enemy speed: 30 (higher)
             const fastEnemy = createTestEnemy({ speed: 30, name: 'Fast Goblin' });
             const engine = new CombatEngine(player, [fastEnemy]);
             const state = engine.getState();
@@ -181,21 +179,19 @@ describe('CombatEngine', () => {
             const engine = new CombatEngine(player, [enemy]);
             
             const damage = engine.calculateDamage(
-                20,      // attackPower
+                20,      // attack bonus
                 '1d8',   // weaponDice
-                10,      // targetDefense
+                20,      // targetDefense
                 0,       // critChance (no crit)
                 1.5,     // critMultiplier
                 false    // isNatural20
             );
 
-            // Base damage = weapon roll (1-8) + floor(20/2) = roll + 10
-            // Damage reduction = floor(10/2) = 5
-            // Final = base - 5, minimum 1
-            expect(damage.baseDamage).toBeGreaterThanOrEqual(11); // 1 + 10
-            expect(damage.baseDamage).toBeLessThanOrEqual(18);    // 8 + 10
+            // Base damage = 1d8 + 20. Armor class 20 soaks (20 - 10) / 2 = 5.
+            expect(damage.baseDamage).toBeGreaterThanOrEqual(21);
+            expect(damage.baseDamage).toBeLessThanOrEqual(28);
             expect(damage.damageReduction).toBe(5);
-            expect(damage.finalDamage).toBeGreaterThanOrEqual(1);
+            expect(damage.finalDamage).toBe(damage.baseDamage - 5);
         });
 
         it('should apply critical hit multiplier on natural 20', () => {
@@ -575,7 +571,7 @@ describe('CombatEngine', () => {
 
     describe('status effects - HOT healing', () => {
         it('should apply regeneration healing at turn start', () => {
-            player.stats.health = 50; // Damage player first
+            player.stats.health = 10; // Damage player first
             const engine = new CombatEngine(player, [enemy]);
 
             engine.applyStatusEffect(player.id, StatusEffectType.REGENERATION, 3, 'Test', 1);
@@ -584,7 +580,7 @@ describe('CombatEngine', () => {
             const result = engine.startTurn();
 
             expect(result.hotHealing).toBeGreaterThan(0);
-            expect(player.stats.health).toBeGreaterThan(50);
+            expect(player.stats.health).toBeGreaterThan(10);
         });
 
         it('should not overheal past max health', () => {

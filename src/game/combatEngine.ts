@@ -1,108 +1,96 @@
-import { Player } from '../entities/player';
-import { Enemy } from '../entities/enemy';
+import { Player, PlayerClass, Ability } from '../entities/player';
+import { Enemy, EnemyIntent, SIGNATURE_MOVES } from '../entities/enemy';
 import { getRNG, isRNGInitialized } from './seed';
-import { rollDice } from '../entities/item';
+import { OnHitEffectType, rollDice } from '../entities/item';
+import { CombatModifierType, PassiveEffectType } from '../entities/relic';
+import type { BloodAssassin } from '../entities/bloodAssassin';
+import type { Zephyr } from '../entities/zephyr';
+import type { Warlock } from '../entities/warlock';
 
 // ============================================================================
-// STATUS EFFECT TYPES
+// STATUS EFFECTS
 // ============================================================================
 
-/** Categories of status effects */
 export enum StatusEffectCategory {
-    /** Damage over time effects (poison, burn, bleed) */
     DOT = 'dot',
-    /** Positive stat modifications */
     BUFF = 'buff',
-    /** Negative stat modifications */
     DEBUFF = 'debuff',
-    /** Effects that prevent actions (stun, freeze, sleep) */
     INCAPACITATION = 'incapacitation',
-    /** Healing over time effects */
     HOT = 'hot'
 }
 
-/** Specific types of status effects */
 export enum StatusEffectType {
-    // DOT effects
     POISON = 'poison',
     BURN = 'burn',
     BLEED = 'bleed',
-    
-    // Incapacitation effects
     STUN = 'stun',
     FREEZE = 'freeze',
     SLEEP = 'sleep',
-    
-    // Debuffs
+    KNOCKDOWN = 'knockdown',
     SLOW = 'slow',
     WEAKEN = 'weaken',
     VULNERABLE = 'vulnerable',
-    
-    // Buffs
     HASTE = 'haste',
     STRENGTHEN = 'strengthen',
     FORTIFY = 'fortify',
     REGENERATION = 'regeneration'
 }
 
-/** Maps effect types to their categories */
-const EFFECT_CATEGORIES: Record<StatusEffectType, StatusEffectCategory> = {
-    [StatusEffectType.POISON]: StatusEffectCategory.DOT,
-    [StatusEffectType.BURN]: StatusEffectCategory.DOT,
-    [StatusEffectType.BLEED]: StatusEffectCategory.DOT,
-    [StatusEffectType.STUN]: StatusEffectCategory.INCAPACITATION,
-    [StatusEffectType.FREEZE]: StatusEffectCategory.INCAPACITATION,
-    [StatusEffectType.SLEEP]: StatusEffectCategory.INCAPACITATION,
-    [StatusEffectType.SLOW]: StatusEffectCategory.DEBUFF,
-    [StatusEffectType.WEAKEN]: StatusEffectCategory.DEBUFF,
-    [StatusEffectType.VULNERABLE]: StatusEffectCategory.DEBUFF,
-    [StatusEffectType.HASTE]: StatusEffectCategory.BUFF,
-    [StatusEffectType.STRENGTHEN]: StatusEffectCategory.BUFF,
-    [StatusEffectType.FORTIFY]: StatusEffectCategory.BUFF,
-    [StatusEffectType.REGENERATION]: StatusEffectCategory.HOT
+/** Name, category, default modifier and player-facing explanation of every effect. */
+export const EFFECTS: Record<StatusEffectType, {
+    name: string; category: StatusEffectCategory; modifier?: number; description: string;
+}> = {
+    poison: { name: 'Poison', category: StatusEffectCategory.DOT, description: 'Loses 5% of max health each turn.' },
+    burn: { name: 'Burn', category: StatusEffectCategory.DOT, description: 'Takes fire damage each turn.' },
+    bleed: { name: 'Bleed', category: StatusEffectCategory.DOT, description: 'Loses health each turn.' },
+    stun: { name: 'Stunned', category: StatusEffectCategory.INCAPACITATION, description: 'Loses its next turn.' },
+    freeze: { name: 'Frozen', category: StatusEffectCategory.INCAPACITATION, description: 'Loses its next turn.' },
+    sleep: { name: 'Asleep', category: StatusEffectCategory.INCAPACITATION, description: 'Cannot act until it wakes or takes damage.' },
+    knockdown: { name: 'Knocked Down', category: StatusEffectCategory.INCAPACITATION, description: 'Loses its next turn.' },
+    slow: { name: 'Slowed', category: StatusEffectCategory.DEBUFF, modifier: -50, description: 'Half speed and -3 to hit.' },
+    weaken: { name: 'Weakened', category: StatusEffectCategory.DEBUFF, modifier: -25, description: 'Deals 25% less damage.' },
+    vulnerable: { name: 'Vulnerable', category: StatusEffectCategory.DEBUFF, modifier: 25, description: 'Takes more damage.' },
+    haste: { name: 'Haste', category: StatusEffectCategory.BUFF, modifier: 50, description: 'Faster, with a 15% chance to dodge.' },
+    strengthen: { name: 'Strengthened', category: StatusEffectCategory.BUFF, modifier: 25, description: 'Deals more damage.' },
+    fortify: { name: 'Fortified', category: StatusEffectCategory.BUFF, modifier: 25, description: 'Takes less damage.' },
+    regeneration: { name: 'Regeneration', category: StatusEffectCategory.HOT, description: 'Heals each turn.' }
 };
 
-/** A status effect applied to a combatant */
+const HASTE_DODGE = 15;
+const SLOW_HIT_PENALTY = 3;
+/** A boss that has just lost a turn cannot lose another for this many rounds. */
+const BOSS_RESOLVE_ROUNDS = 3;
+
 export interface StatusEffect {
-    /** Unique identifier for this effect instance */
     id: string;
-    /** The type of effect */
     type: StatusEffectType;
-    /** Display name */
     name: string;
-    /** Remaining duration in turns */
     remainingTurns: number;
-    /** Damage/healing per turn (for DOT/HOT) */
+    /** Damage or healing per turn */
     valuePerTurn?: number;
-    /** Percentage modifier (for buffs/debuffs like +25% attack) */
+    /** Percentage modifier for buffs and debuffs */
     percentModifier?: number;
-    /** The source of the effect (for tracking) */
     source: string;
-    /** Source level (affects damage scaling) */
     sourceLevel: number;
+    /** Set on buffs and debuffs so the turn they were applied in doesn't count */
+    fresh?: boolean;
+    /** Health the bearer pays each turn to keep this up (Blood Frenzy) */
+    drain?: number;
 }
 
-/** Result of processing status effects at turn start */
 export interface StatusEffectTickResult {
-    /** Effects that were processed */
     processedEffects: StatusEffect[];
-    /** Total DOT damage taken */
     dotDamage: number;
-    /** Total HOT healing received */
     hotHealing: number;
-    /** Effects that expired this turn */
     expiredEffects: StatusEffect[];
-    /** Whether the combatant is incapacitated (can't act) */
     isIncapacitated: boolean;
-    /** Log messages for what happened */
     messages: string[];
 }
 
 // ============================================================================
-// COMBAT STATE TYPES
+// COMBAT STATE
 // ============================================================================
 
-/** Represents any entity that can participate in combat */
 export interface Combatant {
     id: string;
     name: string;
@@ -111,222 +99,147 @@ export interface Combatant {
     speed: number;
     defense: number;
     isPlayer: boolean;
-    /** Active status effects on this combatant */
     statusEffects: StatusEffect[];
 }
 
-/** Result of an attack roll */
 export interface AttackRollResult {
-    /** The raw d20 roll (1-20) */
     roll: number;
-    /** Total attack value (roll + bonuses) */
     total: number;
-    /** Target's defense value */
     targetDefense: number;
-    /** Whether the attack hit */
     isHit: boolean;
-    /** Whether this was a natural 20 */
     isNatural20: boolean;
-    /** Whether this was a natural 1 */
     isNatural1: boolean;
 }
 
-/** Result of a damage calculation */
 export interface DamageResult {
-    /** The weapon dice notation (e.g., "1d8") */
     weaponDiceNotation: string;
-    /** The result of rolling the weapon damage dice */
     weaponDamageRoll: number;
-    /** The attack bonus added to damage */
     attackBonus: number;
-    /** Base damage before crit and reduction (weaponDamageRoll + attackBonus) */
     baseDamage: number;
-    /** Damage after crit multiplier (if any) */
     damageAfterCrit: number;
-    /** Damage reduction from defense */
     damageReduction: number;
-    /** Final damage after reduction (minimum 1) */
     finalDamage: number;
-    /** Whether this was a critical hit */
     isCritical: boolean;
-    /** The crit multiplier applied (if crit) */
     critMultiplier?: number;
 }
 
-/** Complete result of an attack action */
 export interface AttackResult {
-    /** The attacker */
     attacker: Combatant;
-    /** The defender */
     defender: Combatant;
-    /** Attack roll details */
     attackRoll: AttackRollResult;
-    /** Damage details (null if missed) */
+    /** null if the attack missed or was dodged */
     damage: DamageResult | null;
-    /** Whether the defender died from this attack */
     defenderDied: boolean;
 }
 
-/** Represents a single combatant's turn in the order */
 export interface TurnOrderEntry {
     combatant: Combatant;
     initiative: number;
 }
 
-/** Current state of combat */
 export enum CombatStatus {
-    /** Combat is ongoing */
     IN_PROGRESS = 'in_progress',
-    /** Player won (all enemies defeated) */
     VICTORY = 'victory',
-    /** Player lost (player HP = 0) */
     DEFEAT = 'defeat',
-    /** Player fled successfully */
     FLED = 'fled'
 }
 
-/** Complete combat state */
+/** How a log line should be coloured. */
+export type LogTone = 'plain' | 'good' | 'bad' | 'crit' | 'miss' | 'status' | 'loot';
+export interface LogEntry { text: string; tone: LogTone }
+
 export interface CombatState {
-    /** Current round number (starts at 1) */
     round: number;
-    /** Current turn index in the turn order */
     currentTurnIndex: number;
-    /** Ordered list of combatants by initiative */
     turnOrder: TurnOrderEntry[];
-    /** Current combat status */
     status: CombatStatus;
-    /** Combat log of actions taken */
-    log: string[];
+    log: LogEntry[];
 }
 
-/** Result of applying a status effect */
 export interface ApplyEffectResult {
-    /** Whether the effect was applied (false if immune or blocked) */
     applied: boolean;
-    /** Whether this refreshed an existing effect */
     refreshed: boolean;
-    /** Whether this upgraded an existing effect's damage */
     upgraded: boolean;
-    /** Message describing what happened */
     message: string;
 }
 
-/** Result of using an ability */
 export interface AbilityResult {
-    /** Name of the ability used */
     abilityName: string;
-    /** Whether the ability was successfully used */
+    /** false means nothing was spent and the turn should not end */
     success: boolean;
-    /** Total damage dealt (if applicable) */
     damage?: number;
-    /** Total healing done (if applicable) */
     healing?: number;
-    /** Whether the ability hit all enemies (AOE) */
     isAoe?: boolean;
-    /** Status effect applied (if applicable) */
     effectApplied?: string;
-    /** IDs of enemies that died from this ability */
     enemiesKilled: string[];
-    /** Message describing what happened */
     message: string;
 }
 
-// ============================================================================
-// COMBAT ENGINE
-// ============================================================================
+/** Something visible that happened to a combatant; the UI turns these into floating text and sound. */
+export interface CombatEvent {
+    seq: number;
+    targetId: string;
+    kind: 'damage' | 'crit' | 'heal' | 'miss' | 'dodge' | 'status' | 'mana' | 'enrage';
+    text: string;
+}
+
+const signed = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+const parseDice = (dice: string) => {
+    const [count, die] = dice.split('d').map(Number);
+    return { count: count || 1, die };
+};
 
 /**
- * Core combat engine implementing turn-based D&D-inspired combat.
- * 
- * Attack Formula: 1d20 + floor(Attack/5) + floor(Level/4) >= Defense
- * Damage Formula: Weapon Dice + floor(Attack/2) - floor(Defense/2)
- * 
- * Features:
- * - Speed-based turn order (player wins ties)
- * - Natural 20 auto-hit + auto-crit
- * - Natural 1 auto-miss
- * - Critical hit system (nat 20 or crit chance roll)
- * - Minimum 1 damage on hit
+ * Turn-based combat.
+ *
+ * To hit:  d20 + bonus >= armor class. 20 always hits and crits, 1 always misses.
+ * Damage:  (dice + bonus) x crit x effects, minus up to 5 for the target's armor (weapons only).
  */
 export class CombatEngine {
     private player: Player;
     private enemies: Enemy[];
     private state: CombatState;
+    private eventSeq = 0;
+    /** Halves damage taken until the player's next turn */
+    private guarding = false;
+    private invulnerable = false;
+    private lastIncapacitated = new Map<string, number>();
+
+    readonly events: CombatEvent[] = [];
 
     constructor(player: Player, enemies: Enemy[]) {
         this.player = player;
-        this.enemies = [...enemies]; // Clone to avoid mutation
-        this.state = this.initializeCombat();
+        this.enemies = [...enemies];
+        this.state = {
+            round: 1,
+            currentTurnIndex: 0,
+            turnOrder: [this.playerToCombatant(), ...this.enemies.map(e => this.enemyToCombatant(e))]
+                .map(combatant => ({ combatant, initiative: combatant.speed })),
+            status: CombatStatus.IN_PROGRESS,
+            log: [{ text: 'Combat begins.', tone: 'plain' }]
+        };
+        this.sortTurnOrder();
+        for (const enemy of this.enemies) enemy.intent = this.planIntent(enemy);
     }
 
-    /**
-     * Gets the player instance.
-     * Used for awarding XP after combat.
-     */
-    public getPlayer(): Player {
+    getPlayer(): Player {
         return this.player;
     }
 
-    // =========================================================================
-    // INITIALIZATION
-    // =========================================================================
-
-    /**
-     * Initialize combat state and determine turn order.
-     */
-    private initializeCombat(): CombatState {
-        const turnOrder = this.calculateTurnOrder();
-        
-        return {
-            round: 1,
-            currentTurnIndex: 0,
-            turnOrder,
-            status: CombatStatus.IN_PROGRESS,
-            log: [`Combat begins! Round 1`]
-        };
-    }
-
-    /**
-     * Calculate turn order based on speed stats.
-     * Player wins ties. Otherwise sorted by speed descending.
-     */
-    private calculateTurnOrder(): TurnOrderEntry[] {
-        const entries: TurnOrderEntry[] = [];
-
-        // Add player
-        entries.push({
-            combatant: this.playerToCombatant(),
-            initiative: this.player.getSpeed()
-        });
-
-        // Add enemies
-        for (const enemy of this.enemies) {
-            entries.push({
-                combatant: this.enemyToCombatant(enemy),
-                initiative: enemy.speed
-            });
+    /** Fastest first; the player wins ties. */
+    private sortTurnOrder(): void {
+        for (const entry of this.state.turnOrder) {
+            const base = entry.combatant.isPlayer ? this.player.getSpeed() : entry.combatant.speed;
+            const percent = entry.combatant.statusEffects
+                .filter(e => e.type === StatusEffectType.HASTE || e.type === StatusEffectType.SLOW)
+                .reduce((sum, e) => sum + (e.percentModifier ?? 0), 0);
+            entry.initiative = Math.max(1, Math.floor(base * (1 + percent / 100)));
         }
-
-        // Sort by initiative (descending), player wins ties
-        entries.sort((a, b) => {
-            if (b.initiative !== a.initiative) {
-                return b.initiative - a.initiative;
-            }
-            // Tie: player goes first
-            if (a.combatant.isPlayer) return -1;
-            if (b.combatant.isPlayer) return 1;
-            return 0;
-        });
-
-        return entries;
+        this.state.turnOrder.sort((a, b) =>
+            b.initiative - a.initiative || Number(b.combatant.isPlayer) - Number(a.combatant.isPlayer));
     }
 
-    /**
-     * Convert Player to Combatant interface.
-     */
     private playerToCombatant(): Combatant {
-        // Find existing combatant to preserve status effects
-        const existing = this.state?.turnOrder.find(e => e.combatant.isPlayer);
         return {
             id: this.player.id,
             name: this.player.name,
@@ -335,16 +248,11 @@ export class CombatEngine {
             speed: this.player.getSpeed(),
             defense: this.player.getDefense(),
             isPlayer: true,
-            statusEffects: existing?.combatant.statusEffects ?? []
+            statusEffects: []
         };
     }
 
-    /**
-     * Convert Enemy to Combatant interface.
-     */
     private enemyToCombatant(enemy: Enemy): Combatant {
-        // Find existing combatant to preserve status effects
-        const existing = this.state?.turnOrder.find(e => e.combatant.id === enemy.id);
         return {
             id: enemy.id,
             name: enemy.name,
@@ -353,230 +261,92 @@ export class CombatEngine {
             speed: enemy.speed,
             defense: enemy.defense,
             isPlayer: false,
-            statusEffects: existing?.combatant.statusEffects ?? []
+            statusEffects: []
         };
     }
 
-    // =========================================================================
-    // DICE ROLLING
-    // =========================================================================
+    getCombatantById(id: string): Combatant | undefined {
+        return this.state.turnOrder.find(e => e.combatant.id === id)?.combatant;
+    }
 
-    /**
-     * Roll a d20 using seeded RNG if available.
-     */
+    private findEnemy(id: string | undefined): Enemy | undefined {
+        return this.enemies.find(e => e.id === id);
+    }
+
+    private log(text: string, tone: LogTone = 'plain'): void {
+        this.state.log.push({ text, tone });
+    }
+
+    private emit(targetId: string, kind: CombatEvent['kind'], text: string): void {
+        this.events.push({ seq: ++this.eventSeq, targetId, kind, text });
+    }
+
+    // ========================================================================
+    // DICE
+    // ========================================================================
+
     private rollD20(): number {
-        if (isRNGInitialized()) {
-            return getRNG().nextInt(1, 20);
-        }
-        return Math.floor(Math.random() * 20) + 1;
+        return isRNGInitialized() ? getRNG().nextInt(1, 20) : Math.floor(Math.random() * 20) + 1;
     }
 
-    /**
-     * Roll a d100 for percentage checks.
-     */
-    private rollD100(): number {
-        if (isRNGInitialized()) {
-            return getRNG().nextInt(1, 100);
-        }
-        return Math.floor(Math.random() * 100) + 1;
+    /** True `percent` percent of the time. */
+    private chance(percent: number): boolean {
+        if (percent <= 0) return false;
+        return isRNGInitialized() ? getRNG().percentChance(percent) : Math.random() * 100 < percent;
     }
 
-    // =========================================================================
-    // ATTACK ROLL CALCULATION
-    // =========================================================================
-
-    /**
-     * Calculate attack bonus for the player.
-     * Formula: floor(AttackPower / 5) + floor(Level / 4)
-     */
-    private getPlayerAttackBonus(): number {
-        const attackPower = this.player.getAttackPower();
-        const level = this.player.level;
-        return Math.floor(attackPower / 5) + Math.floor(level / 4);
-    }
-
-    /**
-     * Calculate attack bonus for an enemy.
-     * Formula: floor(AttackPower / 5) + floor(CR / 4)
-     */
-    private getEnemyAttackBonus(enemy: Enemy): number {
-        return Math.floor(enemy.attackPower / 5) + Math.floor(enemy.challengeRating / 4);
-    }
-
-    /**
-     * Calculate spell attack bonus for the player.
-     * Uses the player's getSpellAttackBonus() method.
-     */
-    private getPlayerSpellAttackBonus(): number {
-        return this.player.getSpellAttackBonus();
-    }
-
-    /**
-     * Perform a spell attack roll against a target.
-     * Uses spell attack bonus (INT-based) instead of physical attack bonus.
-     * 
-     * @param targetDefense - The defender's defense value (AC)
-     * @returns AttackRollResult with hit/miss determination
-     */
-    rollSpellAttack(targetDefense: number): AttackRollResult {
-        const spellAttackBonus = this.getPlayerSpellAttackBonus();
-        return this.rollAttack(spellAttackBonus, targetDefense);
-    }
-
-    /**
-     * Perform a physical ability attack roll against a target.
-     * Uses physical attack bonus (STR-based).
-     * 
-     * @param targetDefense - The defender's defense value (AC)
-     * @returns AttackRollResult with hit/miss determination
-     */
-    rollPhysicalAbilityAttack(targetDefense: number): AttackRollResult {
-        const attackBonus = this.getPlayerAttackBonus();
-        return this.rollAttack(attackBonus, targetDefense);
-    }
-
-    /**
-     * Perform an attack roll against a target.
-     * 
-     * @param attackBonus - The attacker's total attack bonus
-     * @param targetDefense - The defender's defense value
-     * @returns AttackRollResult with hit/miss determination
-     */
     rollAttack(attackBonus: number, targetDefense: number): AttackRollResult {
         const roll = this.rollD20();
         const total = roll + attackBonus;
-        const isNatural20 = roll === 20;
-        const isNatural1 = roll === 1;
-
-        // Natural 20 always hits, natural 1 always misses
-        let isHit: boolean;
-        if (isNatural20) {
-            isHit = true;
-        } else if (isNatural1) {
-            isHit = false;
-        } else {
-            isHit = total >= targetDefense;
-        }
-
         return {
             roll,
             total,
             targetDefense,
-            isHit,
-            isNatural20,
-            isNatural1
+            isHit: roll === 20 || (roll !== 1 && total >= targetDefense),
+            isNatural20: roll === 20,
+            isNatural1: roll === 1
         };
     }
 
-    /**
-     * Get the ability modifier for an enemy based on save type.
-     * Uses enemy's ability scores if available, otherwise derives from CR.
-     * 
-     * @param enemy - The enemy making the save
-     * @param saveType - Which ability score to use
-     * @returns The ability modifier
-     */
-    private getEnemySaveModifier(enemy: Enemy, saveType: string): number {
-        // If enemy has ability scores from API, use them
-        if (enemy.abilityScores) {
-            const scoreMap: Record<string, number> = {
-                'strength': enemy.abilityScores.strength,
-                'dexterity': enemy.abilityScores.dexterity,
-                'constitution': enemy.abilityScores.constitution,
-                'intelligence': enemy.abilityScores.intelligence,
-                'wisdom': enemy.abilityScores.wisdom,
-                'charisma': enemy.abilityScores.charisma
-            };
-            const score = scoreMap[saveType] ?? 10;
-            return Math.floor((score - 10) / 2);
-        }
-        
-        // Fallback: derive modifier from CR (rough approximation)
-        // Low CR monsters have ~10 in most stats, higher CR have better stats
-        const baseMod = Math.floor(enemy.challengeRating / 4);
-        return baseMod;
+    private describeRoll(r: AttackRollResult): string {
+        return `(rolled ${r.roll}${signed(r.total - r.roll)} against armor class ${r.targetDefense})`;
     }
 
-    /**
-     * Roll a saving throw for an enemy against a player's effect.
-     * 
-     * @param enemy - The enemy making the save
-     * @param saveType - Which ability score to use (strength, dexterity, etc.)
-     * @param dc - The difficulty class to beat
-     * @returns Object with roll details and success/failure
-     */
     rollEnemySavingThrow(enemy: Enemy, saveType: string, dc: number): { roll: number; modifier: number; total: number; dc: number; success: boolean } {
         const roll = this.rollD20();
-        const modifier = this.getEnemySaveModifier(enemy, saveType);
-        
-        // Add proficiency bonus if enemy has it (from API)
-        const profBonus = enemy.proficiencyBonus ?? 0;
-        const total = roll + modifier + profBonus;
-        
-        // Natural 20 always succeeds, natural 1 always fails
-        let success: boolean;
-        if (roll === 20) {
-            success = true;
-        } else if (roll === 1) {
-            success = false;
-        } else {
-            success = total >= dc;
-        }
-        
-        return { roll, modifier: modifier + profBonus, total, dc, success };
+        const score = enemy.abilityScores?.[saveType as keyof typeof enemy.abilityScores];
+        const modifier = score !== undefined
+            ? Math.floor((score - 10) / 2)
+            : Math.floor(enemy.challengeRating / 4);
+        const total = roll + modifier;
+        return { roll, modifier, total, dc, success: roll === 20 || (roll !== 1 && total >= dc) };
     }
 
-    // =========================================================================
-    // DAMAGE CALCULATION
-    // =========================================================================
+    // ========================================================================
+    // DAMAGE
+    // ========================================================================
 
-    /**
-     * Calculate damage for a successful hit.
-     * 
-     * @param attackPower - Attacker's attack power
-     * @param weaponDice - Weapon damage dice (e.g., "1d8") or null for unarmed
-     * @param targetDefense - Defender's defense for damage reduction
-     * @param critChance - Attacker's crit chance (0-100)
-     * @param critMultiplier - Attacker's crit damage multiplier
-     * @param isNatural20 - Whether the attack roll was a natural 20 (auto-crit)
-     * @returns DamageResult with final damage calculation
-     */
+    /** Armor soaks 1 damage per 2 points of armor class above 10, up to 5. */
+    private static reduction(defense: number): number {
+        return Math.min(5, Math.max(0, Math.floor((defense - 10) / 2)));
+    }
+
     calculateDamage(
         attackBonus: number,
         weaponDice: string | null,
         targetDefense: number,
         critChance: number,
         critMultiplier: number,
-        isNatural20: boolean
+        isNatural20: boolean,
+        /** Applied before the crit and armor: ability power, buffs, slayer relics */
+        multiplier: number = 1
     ): DamageResult {
-        // Roll weapon damage or use base 1d4 for unarmed
         const weaponDiceNotation = weaponDice ?? '1d4';
         const weaponDamageRoll = rollDice(weaponDiceNotation);
-        
-        // Base damage = weapon dice roll + attack bonus (STR mod + class bonus + bonuses)
         const baseDamage = weaponDamageRoll + attackBonus;
-
-        // Check for critical hit
-        let isCritical = isNatural20; // Natural 20 is auto-crit
-        
-        if (!isCritical) {
-            // Roll for crit chance
-            const critRoll = this.rollD100();
-            isCritical = critRoll <= critChance;
-        }
-
-        // Apply crit multiplier
-        const damageAfterCrit = isCritical 
-            ? Math.floor(baseDamage * critMultiplier)
-            : baseDamage;
-
-        // Calculate damage reduction from defense (capped at 5)
-        // Defense 10 = 0 reduction, Defense 20+ = 5 reduction (max)
-        const damageReduction = Math.min(5, Math.max(0, Math.floor((targetDefense - 10) / 2)));
-        
-        // Final damage (minimum 1)
-        const finalDamage = Math.max(1, damageAfterCrit - damageReduction);
-
+        const isCritical = isNatural20 || this.chance(critChance);
+        const damageAfterCrit = Math.floor(baseDamage * multiplier * (isCritical ? critMultiplier : 1));
+        const damageReduction = CombatEngine.reduction(targetDefense);
         return {
             weaponDiceNotation,
             weaponDamageRoll,
@@ -584,28 +354,79 @@ export class CombatEngine {
             baseDamage,
             damageAfterCrit,
             damageReduction,
-            finalDamage,
+            finalDamage: Math.max(1, damageAfterCrit - damageReduction),
             isCritical,
             critMultiplier: isCritical ? critMultiplier : undefined
         };
     }
 
-    // =========================================================================
-    // STATUS EFFECT MANAGEMENT
-    // =========================================================================
+    /** Damage multiplier from the player's own effects and slayer relics. */
+    private playerDamageMultiplier(target: Enemy): number {
+        const slayer = this.player.getCombatModifierValue(CombatModifierType.SLAYER, target.type);
+        return (1 + this.getEffectiveAttackModifier(this.player.id) / 100) * (1 + slayer / 100);
+    }
 
-    /**
-     * Apply a status effect to a combatant.
-     * Same effect type refreshes duration and upgrades to higher damage.
-     * Different effect types stack.
-     * 
-     * @param targetId - ID of the target combatant
-     * @param effectType - Type of effect to apply
-     * @param duration - Duration in turns
-     * @param source - Source of the effect (for tracking)
-     * @param sourceLevel - Level of the source (affects damage)
-     * @param valueOverride - Optional override for damage/healing value
-     */
+    /** The one place where the player's hits land. Returns the damage dealt. */
+    private hitEnemy(target: Enemy, amount: number, isCritical: boolean): number {
+        const damage = Math.max(1, Math.floor(amount * this.getDamageReceivedModifier(target.id)));
+        this.breakSleepOnDamage(target.id);
+        this.setEnemyHealth(target, target.health - damage);
+        this.emit(target.id, isCritical ? 'crit' : 'damage', `${damage}`);
+
+        const lifesteal = this.player.getPassiveEffectValue(PassiveEffectType.LIFESTEAL);
+        if (lifesteal > 0) this.healPlayer(Math.floor(damage * lifesteal / 100));
+
+        if (target.health <= 0) {
+            this.log(`${target.name} is defeated.`, 'good');
+            this.removeDeadEnemy(target.id);
+        } else {
+            this.checkEnrage(target);
+        }
+        return damage;
+    }
+
+    private setEnemyHealth(enemy: Enemy, health: number): void {
+        enemy.health = Math.min(enemy.maxHealth, Math.max(0, health));
+        const combatant = this.getCombatantById(enemy.id);
+        if (combatant) combatant.health = enemy.health;
+    }
+
+    private syncPlayer(): void {
+        const combatant = this.getCombatantById(this.player.id);
+        if (combatant) {
+            combatant.health = this.player.stats.health;
+            combatant.maxHealth = this.player.getMaxHealth();
+        }
+    }
+
+    private healPlayer(amount: number): number {
+        const healed = this.player.heal(amount);
+        if (healed > 0) this.emit(this.player.id, 'heal', `+${healed}`);
+        this.syncPlayer();
+        return healed;
+    }
+
+    private hurtPlayer(amount: number, isCritical = false): void {
+        this.player.takeDamageRaw(amount);
+        this.emit(this.player.id, isCritical ? 'crit' : 'damage', `${amount}`);
+        this.syncPlayer();
+    }
+
+    private checkEnrage(enemy: Enemy): void {
+        if (!enemy.isBoss || enemy.enraged || enemy.health > enemy.maxHealth / 2) return;
+        enemy.enraged = true;
+        enemy.damageMultiplier = (enemy.damageMultiplier ?? 1) * 1.25;
+        const combatant = this.getCombatantById(enemy.id);
+        if (combatant) combatant.statusEffects = [];
+        enemy.intent = { kind: 'heavy', name: 'Wrath', power: 1.8 };
+        this.emit(enemy.id, 'enrage', 'Enraged');
+        this.log(`${enemy.name} throws off every effect and flies into a rage. It now deals 25% more damage.`, 'bad');
+    }
+
+    // ========================================================================
+    // STATUS EFFECTS
+    // ========================================================================
+
     applyStatusEffect(
         targetId: string,
         effectType: StatusEffectType,
@@ -614,1109 +435,641 @@ export class CombatEngine {
         sourceLevel: number,
         valueOverride?: number
     ): ApplyEffectResult {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-        if (!entry) {
-            return { applied: false, refreshed: false, upgraded: false, message: 'Target not found' };
+        const combatant = this.getCombatantById(targetId);
+        if (!combatant) return { applied: false, refreshed: false, upgraded: false, message: 'Target not found' };
+
+        const { name, category, modifier } = EFFECTS[effectType];
+        const perTurn = category === StatusEffectCategory.DOT || category === StatusEffectCategory.HOT;
+        const percent = category === StatusEffectCategory.BUFF || category === StatusEffectCategory.DEBUFF;
+        const value = valueOverride ?? (perTurn ? this.effectValue(effectType, sourceLevel, combatant.maxHealth) : 0);
+        // Fortify protects from the moment it's raised, so its first turn does count.
+        const skipsFirstTick = percent && effectType !== StatusEffectType.FORTIFY;
+        const harmful = category !== StatusEffectCategory.BUFF && category !== StatusEffectCategory.HOT;
+
+        const blocked = (message: string): ApplyEffectResult => {
+            this.log(message, combatant.isPlayer ? 'good' : 'miss');
+            this.emit(targetId, 'status', 'Resisted');
+            return { applied: false, refreshed: false, upgraded: false, message };
+        };
+        if (category === StatusEffectCategory.INCAPACITATION && this.findEnemy(targetId)?.isBoss
+            && this.state.round - (this.lastIncapacitated.get(targetId) ?? -Infinity) < BOSS_RESOLVE_ROUNDS) {
+            return blocked(`${combatant.name} has steeled itself and ignores ${name}.`);
+        }
+        if (harmful && combatant.isPlayer
+            && this.chance(this.player.getPassiveEffectValue(PassiveEffectType.STATUS_RESISTANCE))) {
+            return blocked(`${combatant.name} shrugs off ${name}.`);
         }
 
-        const combatant = entry.combatant;
-        const category = EFFECT_CATEGORIES[effectType];
-        const effectName = this.getEffectDisplayName(effectType);
-        const value = valueOverride ?? this.calculateEffectValue(effectType, sourceLevel, combatant.maxHealth);
-
-        // Check for existing effect of same type
-        const existingIndex = combatant.statusEffects.findIndex(e => e.type === effectType);
-
-        if (existingIndex !== -1) {
-            const existing = combatant.statusEffects[existingIndex];
-            
-            // Refresh duration
+        const existing = combatant.statusEffects.find(e => e.type === effectType);
+        if (existing) {
             existing.remainingTurns = Math.max(existing.remainingTurns, duration);
-            
-            // Upgrade damage if new value is higher
-            let upgraded = false;
-            if (existing.valuePerTurn !== undefined && value > existing.valuePerTurn) {
-                existing.valuePerTurn = value;
-                upgraded = true;
-            }
-
-            const message = upgraded
-                ? `${combatant.name}'s ${effectName} is upgraded and refreshed!`
-                : `${combatant.name}'s ${effectName} duration refreshed.`;
-
-            this.state.log.push(message);
+            if (skipsFirstTick) existing.fresh = true;
+            const upgraded = existing.valuePerTurn !== undefined && value > existing.valuePerTurn;
+            if (upgraded) existing.valuePerTurn = value;
+            const message = upgraded ? `${combatant.name}'s ${name} grows stronger.` : `${combatant.name}'s ${name} is renewed.`;
+            this.log(message, 'status');
             return { applied: true, refreshed: true, upgraded, message };
         }
 
-        // Apply new effect
-        const newEffect: StatusEffect = {
+        combatant.statusEffects.push({
             id: crypto.randomUUID(),
             type: effectType,
-            name: effectName,
+            name,
             remainingTurns: duration,
             source,
-            sourceLevel
-        };
-
-        // Set value for DOT/HOT effects
-        if (category === StatusEffectCategory.DOT || category === StatusEffectCategory.HOT) {
-            newEffect.valuePerTurn = value;
-        }
-
-        // Set modifier for buff/debuff effects
-        if (category === StatusEffectCategory.BUFF || category === StatusEffectCategory.DEBUFF) {
-            newEffect.percentModifier = this.getEffectModifier(effectType);
-        }
-
-        combatant.statusEffects.push(newEffect);
-
-        const message = `${combatant.name} is afflicted with ${effectName}!`;
-        this.state.log.push(message);
-
+            sourceLevel,
+            ...(perTurn && { valuePerTurn: value }),
+            ...(percent && { percentModifier: valueOverride ?? modifier }),
+            ...(skipsFirstTick && { fresh: true })
+        });
+        const message = harmful
+            ? `${combatant.name} is afflicted with ${name}.`
+            : `${combatant.name} gains ${name}.`;
+        this.log(message, 'status');
+        this.emit(targetId, 'status', name);
         return { applied: true, refreshed: false, upgraded: false, message };
     }
 
-    /**
-     * Remove a specific status effect from a combatant.
-     */
     removeStatusEffect(targetId: string, effectId: string): boolean {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-        if (!entry) return false;
-
-        const index = entry.combatant.statusEffects.findIndex(e => e.id === effectId);
-        if (index === -1) return false;
-
-        const removed = entry.combatant.statusEffects.splice(index, 1)[0];
-        this.state.log.push(`${entry.combatant.name}'s ${removed.name} has worn off.`);
+        const combatant = this.getCombatantById(targetId);
+        const effect = combatant?.statusEffects.find(e => e.id === effectId);
+        if (!combatant || !effect) return false;
+        combatant.statusEffects = combatant.statusEffects.filter(e => e !== effect);
+        this.log(`${combatant.name}'s ${effect.name} has worn off.`);
         return true;
     }
 
-    /**
-     * Remove all effects of a specific type from a combatant.
-     */
     removeEffectsByType(targetId: string, effectType: StatusEffectType): number {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-        if (!entry) return 0;
-
-        const before = entry.combatant.statusEffects.length;
-        entry.combatant.statusEffects = entry.combatant.statusEffects.filter(e => e.type !== effectType);
-        return before - entry.combatant.statusEffects.length;
+        const combatant = this.getCombatantById(targetId);
+        if (!combatant) return 0;
+        const before = combatant.statusEffects.length;
+        combatant.statusEffects = combatant.statusEffects.filter(e => e.type !== effectType);
+        return before - combatant.statusEffects.length;
     }
 
-    /**
-     * Get all status effects on a combatant.
-     */
     getStatusEffects(targetId: string): StatusEffect[] {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-        return entry?.combatant.statusEffects ?? [];
+        return this.getCombatantById(targetId)?.statusEffects ?? [];
     }
 
-    /**
-     * Check if a combatant has a specific effect type.
-     */
     hasStatusEffect(targetId: string, effectType: StatusEffectType): boolean {
         return this.getStatusEffects(targetId).some(e => e.type === effectType);
     }
 
-    /**
-     * Check if a combatant is incapacitated (stunned, frozen, asleep).
-     */
     isIncapacitated(targetId: string): boolean {
-        const effects = this.getStatusEffects(targetId);
-        return effects.some(e => EFFECT_CATEGORIES[e.type] === StatusEffectCategory.INCAPACITATION);
+        return this.getStatusEffects(targetId).some(e => EFFECTS[e.type].category === StatusEffectCategory.INCAPACITATION);
     }
 
-    /**
-     * Process status effects at the beginning of a combatant's turn.
-     * - Decrements all timers
-     * - Applies DOT damage
-     * - Applies HOT healing
-     * - Removes expired effects
-     * - Checks for incapacitation
-     */
+    /** Runs at the start of a combatant's turn: damage, healing, countdown, expiry. */
     processStatusEffects(combatantId: string): StatusEffectTickResult {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === combatantId);
-        if (!entry) {
-            return {
-                processedEffects: [],
-                dotDamage: 0,
-                hotHealing: 0,
-                expiredEffects: [],
-                isIncapacitated: false,
-                messages: []
-            };
-        }
-
-        const combatant = entry.combatant;
-        const messages: string[] = [];
-        const expiredEffects: StatusEffect[] = [];
-        let dotDamage = 0;
-        let hotHealing = 0;
-        let isIncapacitated = false;
-
-        // Process each effect
-        for (const effect of combatant.statusEffects) {
-            const category = EFFECT_CATEGORIES[effect.type];
-
-            // Apply DOT damage
-            if (category === StatusEffectCategory.DOT && effect.valuePerTurn) {
-                dotDamage += effect.valuePerTurn;
-                messages.push(`${combatant.name} takes ${effect.valuePerTurn} ${effect.name} damage.`);
-            }
-
-            // Apply HOT healing
-            if (category === StatusEffectCategory.HOT && effect.valuePerTurn) {
-                hotHealing += effect.valuePerTurn;
-                messages.push(`${combatant.name} regenerates ${effect.valuePerTurn} health.`);
-            }
-
-            // Check incapacitation
-            if (category === StatusEffectCategory.INCAPACITATION) {
-                isIncapacitated = true;
-                messages.push(`${combatant.name} is ${effect.name.toLowerCase()} and cannot act!`);
-            }
-
-            // Decrement timer
-            effect.remainingTurns--;
-
-            // Mark expired effects
-            if (effect.remainingTurns <= 0) {
-                expiredEffects.push(effect);
-            }
-        }
-
-        // Remove expired effects
-        for (const expired of expiredEffects) {
-            const index = combatant.statusEffects.findIndex(e => e.id === expired.id);
-            if (index !== -1) {
-                combatant.statusEffects.splice(index, 1);
-                messages.push(`${combatant.name}'s ${expired.name} has worn off.`);
-            }
-        }
-
-        // Apply DOT damage
-        if (dotDamage > 0) {
-            this.applyDirectDamage(combatantId, dotDamage);
-        }
-
-        // Apply HOT healing
-        if (hotHealing > 0) {
-            this.applyDirectHealing(combatantId, hotHealing);
-        }
-
-        // Add messages to combat log
-        for (const msg of messages) {
-            this.state.log.push(msg);
-        }
-
-        // Check for death from DOT
-        this.checkCombatEnd();
-
-        return {
-            processedEffects: [...combatant.statusEffects],
-            dotDamage,
-            hotHealing,
-            expiredEffects,
-            isIncapacitated,
-            messages
+        const result: StatusEffectTickResult = {
+            processedEffects: [], dotDamage: 0, hotHealing: 0, expiredEffects: [], isIncapacitated: false, messages: []
         };
-    }
+        const combatant = this.getCombatantById(combatantId);
+        if (!combatant) return result;
+        const say = (text: string, tone: LogTone) => { result.messages.push(text); this.log(text, tone); };
+        const hurtTone: LogTone = combatant.isPlayer ? 'bad' : 'good';
 
-    /**
-     * Apply direct damage to a combatant (bypasses defense, used for DOT).
-     */
-    private applyDirectDamage(targetId: string, damage: number): void {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-        if (!entry) return;
-
-        if (entry.combatant.isPlayer) {
-            this.player.stats.health = Math.max(0, this.player.stats.health - damage);
-            entry.combatant.health = this.player.stats.health;
-        } else {
-            const enemy = this.enemies.find(e => e.id === targetId);
-            if (enemy) {
-                enemy.health = Math.max(0, enemy.health - damage);
-                entry.combatant.health = enemy.health;
-
-                // Check for enemy death
-                if (enemy.health <= 0) {
-                    this.state.log.push(`${entry.combatant.name} succumbs to their wounds!`);
-                    this.removeDeadEnemy(targetId);
+        for (const effect of combatant.statusEffects) {
+            const { category } = EFFECTS[effect.type];
+            if (category === StatusEffectCategory.DOT && effect.valuePerTurn) {
+                let damage = effect.valuePerTurn;
+                if (combatant.isPlayer && effect.type === StatusEffectType.BURN) {
+                    const resist = this.player.getCombatModifierValue(CombatModifierType.RESISTANCE, 'fire');
+                    damage = Math.max(1, Math.floor(damage * (1 - Math.min(100, resist) / 100)));
+                }
+                result.dotDamage += damage;
+                say(`${combatant.name} takes ${damage} ${effect.name} damage.`, hurtTone);
+            }
+            if (category === StatusEffectCategory.HOT && effect.valuePerTurn) result.hotHealing += effect.valuePerTurn;
+            if (effect.drain) {
+                const drained = Math.min(effect.drain, this.player.stats.health - 1);
+                if (drained > 0) {
+                    say(`${effect.source} costs ${combatant.name} ${drained} health.`, 'bad');
+                    this.hurtPlayer(drained);
                 }
             }
+            if (category === StatusEffectCategory.INCAPACITATION) {
+                result.isIncapacitated = true;
+                this.lastIncapacitated.set(combatantId, this.state.round);
+                say(`${combatant.name} is ${effect.name.toLowerCase()} and cannot act.`, combatant.isPlayer ? 'bad' : 'good');
+            }
+            if (effect.fresh) effect.fresh = false;
+            else effect.remainingTurns--;
+            if (effect.remainingTurns <= 0) result.expiredEffects.push(effect);
         }
-    }
 
-    /**
-     * Apply direct healing to a combatant (used for HOT).
-     */
-    private applyDirectHealing(targetId: string, healing: number): void {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-        if (!entry) return;
+        combatant.statusEffects = combatant.statusEffects.filter(e => !result.expiredEffects.includes(e));
+        for (const effect of result.expiredEffects) say(`${combatant.name}'s ${effect.name} has worn off.`, 'plain');
+        result.processedEffects = [...combatant.statusEffects];
 
-        if (entry.combatant.isPlayer) {
-            this.player.heal(healing);
-            entry.combatant.health = this.player.stats.health;
-        } else {
-            const enemy = this.enemies.find(e => e.id === targetId);
+        const enemy = this.findEnemy(combatantId);
+        if (result.dotDamage > 0) {
             if (enemy) {
-                enemy.health = Math.min(enemy.maxHealth, enemy.health + healing);
-                entry.combatant.health = enemy.health;
+                this.breakSleepOnDamage(enemy.id);
+                this.setEnemyHealth(enemy, enemy.health - result.dotDamage);
+                this.emit(enemy.id, 'damage', `${result.dotDamage}`);
+                if (enemy.health <= 0) {
+                    this.log(`${enemy.name} succumbs to its wounds.`, 'good');
+                    this.removeDeadEnemy(enemy.id);
+                } else {
+                    this.checkEnrage(enemy);
+                }
+            } else {
+                this.hurtPlayer(result.dotDamage);
             }
         }
+        if (result.hotHealing > 0) {
+            if (enemy && enemy.health > 0) this.setEnemyHealth(enemy, enemy.health + result.hotHealing);
+            // The dead stay dead.
+            else if (!enemy && this.player.isAlive()) this.healPlayer(result.hotHealing);
+            say(`${combatant.name} regenerates ${result.hotHealing} health.`, combatant.isPlayer ? 'good' : 'bad');
+        }
+        this.checkCombatEnd();
+        return result;
     }
 
-    /**
-     * Calculate the damage/healing value for an effect based on type and level.
-     */
-    private calculateEffectValue(effectType: StatusEffectType, sourceLevel: number, targetMaxHealth: number): number {
-        switch (effectType) {
-            case StatusEffectType.POISON:
-                // 5% of max HP per turn
-                return Math.max(1, Math.floor(targetMaxHealth * 0.05));
-            case StatusEffectType.BURN:
-                // 3 + (2 * level) per turn
-                return 3 + (2 * sourceLevel);
-            case StatusEffectType.BLEED:
-                // Flat 5 damage per turn
-                return 5;
-            case StatusEffectType.REGENERATION:
-                // 5 HP per turn (can scale with level)
-                return 5 + Math.floor(sourceLevel / 2);
-            default:
-                return 0;
+    private effectValue(type: StatusEffectType, sourceLevel: number, targetMaxHealth: number): number {
+        switch (type) {
+            case StatusEffectType.POISON: return Math.max(1, Math.floor(targetMaxHealth * 0.05));
+            case StatusEffectType.BURN: return 3 + 2 * sourceLevel;
+            case StatusEffectType.BLEED: return 5;
+            case StatusEffectType.REGENERATION: return 5 + Math.floor(sourceLevel / 2);
+            default: return 0;
         }
     }
 
-    /**
-     * Get the percentage modifier for buff/debuff effects.
-     */
-    private getEffectModifier(effectType: StatusEffectType): number {
-        switch (effectType) {
-            case StatusEffectType.SLOW:
-                return -50; // -50% speed
-            case StatusEffectType.WEAKEN:
-                return -25; // -25% attack
-            case StatusEffectType.VULNERABLE:
-                return 25;  // +25% damage taken
-            case StatusEffectType.HASTE:
-                return 50;  // +50% speed
-            case StatusEffectType.STRENGTHEN:
-                return 25;  // +25% attack
-            case StatusEffectType.FORTIFY:
-                return 25;  // +25% defense
-            default:
-                return 0;
-        }
-    }
-
-    /**
-     * Get display name for an effect type.
-     */
-    private getEffectDisplayName(effectType: StatusEffectType): string {
-        const names: Record<StatusEffectType, string> = {
-            [StatusEffectType.POISON]: 'Poison',
-            [StatusEffectType.BURN]: 'Burn',
-            [StatusEffectType.BLEED]: 'Bleed',
-            [StatusEffectType.STUN]: 'Stunned',
-            [StatusEffectType.FREEZE]: 'Frozen',
-            [StatusEffectType.SLEEP]: 'Asleep',
-            [StatusEffectType.SLOW]: 'Slowed',
-            [StatusEffectType.WEAKEN]: 'Weakened',
-            [StatusEffectType.VULNERABLE]: 'Vulnerable',
-            [StatusEffectType.HASTE]: 'Haste',
-            [StatusEffectType.STRENGTHEN]: 'Strengthened',
-            [StatusEffectType.FORTIFY]: 'Fortified',
-            [StatusEffectType.REGENERATION]: 'Regeneration'
-        };
-        return names[effectType];
-    }
-
-    /**
-     * Get effective attack value considering buff/debuff effects.
-     */
+    /** Percentage change to damage dealt, from weaken and strengthen. */
     getEffectiveAttackModifier(combatantId: string): number {
-        const effects = this.getStatusEffects(combatantId);
-        let modifier = 0;
-
-        for (const effect of effects) {
-            if (effect.type === StatusEffectType.WEAKEN && effect.percentModifier) {
-                modifier += effect.percentModifier; // Negative value
-            }
-            if (effect.type === StatusEffectType.STRENGTHEN && effect.percentModifier) {
-                modifier += effect.percentModifier; // Positive value
-            }
-        }
-
-        return modifier;
+        return this.getStatusEffects(combatantId)
+            .filter(e => e.type === StatusEffectType.WEAKEN || e.type === StatusEffectType.STRENGTHEN)
+            .reduce((sum, e) => sum + (e.percentModifier ?? 0), 0);
     }
 
-    /**
-     * Get damage multiplier from vulnerability effect.
-     */
+    /** Multiplier on damage taken, from vulnerable and fortify. Never below a quarter. */
     getDamageReceivedModifier(combatantId: string): number {
-        const effects = this.getStatusEffects(combatantId);
-        let modifier = 1.0;
-
-        for (const effect of effects) {
-            if (effect.type === StatusEffectType.VULNERABLE && effect.percentModifier) {
-                modifier += effect.percentModifier / 100;
-            }
-            if (effect.type === StatusEffectType.FORTIFY && effect.percentModifier) {
-                modifier -= effect.percentModifier / 100;
-            }
+        let modifier = 1;
+        for (const effect of this.getStatusEffects(combatantId)) {
+            if (effect.type === StatusEffectType.VULNERABLE) modifier += (effect.percentModifier ?? 0) / 100;
+            if (effect.type === StatusEffectType.FORTIFY) modifier -= (effect.percentModifier ?? 0) / 100;
         }
-
-        return Math.max(0.25, modifier); // Minimum 25% damage
+        return Math.max(0.25, modifier);
     }
 
-    /**
-     * Handle sleep effect breaking when damaged.
-     */
     private breakSleepOnDamage(targetId: string): void {
-        const effects = this.getStatusEffects(targetId);
-        const sleepEffect = effects.find(e => e.type === StatusEffectType.SLEEP);
-        
-        if (sleepEffect) {
-            this.removeStatusEffect(targetId, sleepEffect.id);
-            const entry = this.state.turnOrder.find(e => e.combatant.id === targetId);
-            if (entry) {
-                this.state.log.push(`${entry.combatant.name} wakes up from the damage!`);
-            }
+        if (this.removeEffectsByType(targetId, StatusEffectType.SLEEP) > 0) {
+            this.log(`${this.getCombatantById(targetId)?.name} wakes up.`);
         }
     }
 
-    // =========================================================================
-    // COMBAT ACTIONS
-    // =========================================================================
+    private hitPenalty(combatantId: string): number {
+        return this.hasStatusEffect(combatantId, StatusEffectType.SLOW) ? SLOW_HIT_PENALTY : 0;
+    }
 
-    /**
-     * Execute a player attack against a target enemy.
-     * 
-     * @param targetId - ID of the enemy to attack
-     * @returns AttackResult with full attack details
-     */
+    // ========================================================================
+    // PLAYER ACTIONS
+    // ========================================================================
+
+    /** A basic weapon attack. Restores a little mana whether or not it lands. */
     playerAttack(targetId: string): AttackResult {
-        const target = this.enemies.find(e => e.id === targetId);
-        if (!target) {
-            throw new Error(`Enemy with ID ${targetId} not found`);
-        }
+        const target = this.findEnemy(targetId);
+        if (!target) throw new Error(`Enemy with ID ${targetId} not found`);
 
+        this.player.restoreMana(this.player.playerClass === PlayerClass.FIGHTER ? 2 : 3);
+        const result = this.weaponStrike(target, 1, 'attacks');
+        if (!result.defenderDied && result.damage
+            && this.chance(this.player.getPassiveEffectValue(PassiveEffectType.DOUBLE_STRIKE))) {
+            this.log('The strike echoes.', 'status');
+            result.defenderDied = this.weaponStrike(target, 1, 'strikes again at').defenderDied;
+        }
+        this.checkCombatEnd();
+        return result;
+    }
+
+    private weaponStrike(target: Enemy, power: number, verb: string): AttackResult {
+        const player = this.player;
         const attacker = this.playerToCombatant();
         const defender = this.enemyToCombatant(target);
+        const attackRoll = this.rollAttack(player.getWeaponHitBonus() - this.hitPenalty(player.id), target.defense);
+        const missed: AttackResult = { attacker, defender, attackRoll, damage: null, defenderDied: false };
 
-        // Roll attack
-        const attackBonus = this.getPlayerAttackBonus();
-        const attackRoll = this.rollAttack(attackBonus, target.defense);
-
-        let damage: DamageResult | null = null;
-        let defenderDied = false;
-
-        if (attackRoll.isHit) {
-            // Get weapon dice
-            const weaponDice = this.player.equipment.weapon?.damage?.dice ?? null;
-            
-            // Calculate damage (use attack bonus, not attack power - weapon dice rolled separately)
-            damage = this.calculateDamage(
-                this.player.getAttackBonus(),
-                weaponDice,
-                target.defense,
-                this.player.getCritChance(),
-                this.player.getCritMultiplier(),
-                attackRoll.isNatural20
-            );
-
-            // Apply vulnerability modifier
-            const damageModifier = this.getDamageReceivedModifier(target.id);
-            damage.finalDamage = Math.max(1, Math.floor(damage.finalDamage * damageModifier));
-
-            // Break sleep on damage
-            this.breakSleepOnDamage(target.id);
-
-            // Apply damage to enemy
-            target.health = Math.max(0, target.health - damage.finalDamage);
-            defenderDied = target.health <= 0;
-
-            // Update combatant in turn order
-            this.updateCombatantHealth(target.id, target.health);
-
-            // Log the attack with full details (format bonus with proper sign to avoid "+-1")
-            const rollBonus = attackRoll.total - attackRoll.roll;
-            const rollBonusStr = rollBonus >= 0 ? `+${rollBonus}` : `${rollBonus}`;
-            const atkBonusStr = damage.attackBonus >= 0 ? `+${damage.attackBonus}` : `${damage.attackBonus}`;
-            
-            const rollDetails = `[${attackRoll.roll}${rollBonusStr}=${attackRoll.total} vs AC ${attackRoll.targetDefense}]`;
-            const damageDetails = `${damage.weaponDiceNotation}(${damage.weaponDamageRoll})${atkBonusStr}=${damage.baseDamage}`;
-            const reductionDetails = damage.damageReduction > 0 ? ` -${damage.damageReduction} armor` : '';
-            
-            if (damage.isCritical) {
-                this.state.log.push(
-                    `${attacker.name} ${rollDetails} CRIT! ${damageDetails}×${damage.critMultiplier}=${damage.damageAfterCrit}${reductionDetails} → ${damage.finalDamage} damage to ${defender.name}!`
-                );
-            } else {
-                this.state.log.push(
-                    `${attacker.name} ${rollDetails} HIT! ${damageDetails}${reductionDetails} → ${damage.finalDamage} damage to ${defender.name}.`
-                );
-            }
-
-            if (defenderDied) {
-                this.state.log.push(`${defender.name} is defeated!`);
-                this.removeDeadEnemy(target.id);
-            }
-        } else {
-            // Log miss with roll details (format bonus with proper sign)
-            const rollBonus = attackRoll.total - attackRoll.roll;
-            const rollBonusStr = rollBonus >= 0 ? `+${rollBonus}` : `${rollBonus}`;
-            const rollDetails = `[${attackRoll.roll}${rollBonusStr}=${attackRoll.total} vs AC ${attackRoll.targetDefense}]`;
-            if (attackRoll.isNatural1) {
-                this.state.log.push(`${attacker.name} ${rollDetails} CRITICAL MISS!`);
-            } else {
-                this.state.log.push(`${attacker.name} ${rollDetails} MISS.`);
-            }
+        if (!attackRoll.isHit) {
+            this.log(`${player.name} ${verb} ${target.name} and misses ${this.describeRoll(attackRoll)}.`, 'miss');
+            this.emit(target.id, 'miss', 'Miss');
+            return missed;
+        }
+        if (target.affix === 'swift' && !attackRoll.isNatural20 && this.chance(10)) {
+            this.log(`${target.name} slips away from the blow.`, 'miss');
+            this.emit(target.id, 'dodge', 'Dodge');
+            return missed;
         }
 
-        // Check for victory
-        this.checkCombatEnd();
+        const pierce = player.getCombatModifierValue(CombatModifierType.ARMOR_PIERCE);
+        const damage = this.calculateDamage(
+            player.getAttackBonus(),
+            player.equipment.weapon?.damage?.dice ?? null,
+            target.defense - pierce * 2,
+            player.getCritChance(),
+            player.getCritMultiplier(),
+            attackRoll.isNatural20,
+            power * this.playerDamageMultiplier(target)
+        );
+        // Announce the hit before hitEnemy logs its consequences.
+        const line = this.state.log.length;
+        damage.finalDamage = this.hitEnemy(target, damage.finalDamage, damage.isCritical);
+        this.state.log.splice(line, 0, {
+            text: `${player.name} ${verb} ${target.name} for ${damage.finalDamage}${damage.isCritical ? ', a critical hit' : ''} ${this.describeRoll(attackRoll)}.`,
+            tone: damage.isCritical ? 'crit' : 'good'
+        });
 
-        return {
-            attacker,
-            defender,
-            attackRoll,
-            damage,
-            defenderDied
-        };
+        const alive = target.health > 0;
+        for (const onHit of player.processOnHitEffects()) {
+            if (onHit.type === OnHitEffectType.LIFESTEAL) this.healPlayer(onHit.value ?? 5);
+            else if (onHit.type === OnHitEffectType.MANA_STEAL) player.restoreMana(onHit.value ?? 5);
+            else if (alive) {
+                this.applyStatusEffect(target.id, onHit.type as StatusEffectType, onHit.duration ?? 2,
+                    player.equipment.weapon?.name ?? 'Weapon', player.level, onHit.value);
+            }
+        }
+        if (target.affix === 'thorned') {
+            const thorns = 2 + Math.floor(player.level / 4);
+            this.hurtPlayer(thorns);
+            this.log(`Thorns tear at ${player.name} for ${thorns}.`, 'bad');
+        }
+        return { attacker, defender, attackRoll, damage, defenderDied: !alive };
     }
 
-    /**
-     * Execute a player ability using the standardized ability format.
-     * This generic handler interprets ability properties to determine behavior.
-     * 
-     * @param abilityId - ID of the ability to use
-     * @param targetId - ID of the target enemy (optional for self-targeting or AOE abilities)
-     * @returns AbilityResult with full ability details
-     */
-    playerUseAbility(abilityId: string, targetId?: string): AbilityResult {
-        // Search all abilities including equipment-granted and relic-granted abilities
-        const ability = this.player.getAllAbilities().find(a => a.id === abilityId);
-        if (!ability) {
-            return {
-                abilityName: 'Unknown',
-                success: false,
-                enemiesKilled: [],
-                message: 'Ability not found'
-            };
-        }
+    /** Halve damage until the next turn and recover mana. The answer to a telegraphed heavy blow. */
+    playerGuard(): void {
+        this.guarding = true;
+        const mana = this.player.restoreMana(Math.max(4, Math.floor(this.player.getMaxMana() * 0.15)));
+        if (mana > 0) this.emit(this.player.id, 'mana', `+${mana} mana`);
+        this.log(`${this.player.name} braces, halving damage until next turn${mana > 0 ? ` and recovering ${mana} mana` : ''}.`, 'status');
+    }
 
-        // Check if ability can be used (mana, cooldown)
+    isGuarding(): boolean {
+        return this.guarding;
+    }
+
+    /** Why an ability can't be used right now, or null if it can. The UI and the engine share this. */
+    abilityBlockedReason(ability: Ability): string | null {
+        const player = this.player;
         if (ability.currentCooldown > 0) {
-            return {
-                abilityName: ability.name,
-                success: false,
-                enemiesKilled: [],
-                message: `${ability.name} is on cooldown (${ability.currentCooldown} turns remaining)`
-            };
+            return `Ready in ${ability.currentCooldown} turn${ability.currentCooldown === 1 ? '' : 's'}`;
         }
+        if (player.stats.mana < ability.manaCost) return `Needs ${ability.manaCost} mana`;
+        if (ability.resourceCost?.type === 'health' && player.stats.health <= this.healthCost(ability)) return 'Not enough health';
+        if (ability.effect === 'soul_harvest' && (player as Warlock).soulShards < 1) return 'Needs a soul shard';
+        if (ability.consumesBloodPoints && (player as BloodAssassin).bloodPoints < 1) return 'Needs a blood point';
+        if (ability.consumesGustPoints && (player as Zephyr).gustPoints < 1) return 'Needs a gust point';
+        return null;
+    }
 
-        if (this.player.stats.mana < ability.manaCost) {
-            return {
-                abilityName: ability.name,
-                success: false,
-                enemiesKilled: [],
-                message: `Not enough mana for ${ability.name} (need ${ability.manaCost}, have ${this.player.stats.mana})`
-            };
-        }
+    private healthCost(ability: Ability): number {
+        const cost = ability.resourceCost;
+        if (cost?.type !== 'health') return 0;
+        return cost.percent ? Math.floor(this.player.stats.health * cost.percent / 100) : cost.flat ?? 0;
+    }
 
-        // Check resource costs (e.g., health sacrifice)
-        if (ability.resourceCost) {
-            if (ability.resourceCost.type === 'health') {
-                const healthCost = ability.resourceCost.percent 
-                    ? Math.floor(this.player.stats.health * (ability.resourceCost.percent / 100))
-                    : (ability.resourceCost.flat ?? 0);
-                if (this.player.stats.health <= healthCost) {
-                    return {
-                        abilityName: ability.name,
-                        success: false,
-                        enemiesKilled: [],
-                        message: `Not enough health to use ${ability.name}!`
-                    };
-                }
-            }
-            if (ability.resourceCost.type === 'shards') {
-                const warlock = this.player as { soulShards?: number };
-                const shardCost = ability.resourceCost.flat ?? 1;
-                if (!warlock.soulShards || warlock.soulShards < shardCost) {
-                    return {
-                        abilityName: ability.name,
-                        success: false,
-                        enemiesKilled: [],
-                        message: `Not enough soul shards to use ${ability.name}!`
-                    };
-                }
-            }
-        }
+    /** Uses an ability by interpreting its data; see the Ability interface for the fields. */
+    playerUseAbility(abilityId: string, targetId?: string): AbilityResult {
+        const ability = this.player.getAbilityById(abilityId);
+        const fail = (message: string): AbilityResult =>
+            ({ abilityName: ability?.name ?? 'Unknown', success: false, enemiesKilled: [], message });
+        if (!ability) return fail('Ability not found');
+        const blocked = this.abilityBlockedReason(ability);
+        if (blocked) return fail(`${ability.name}: ${blocked}`);
 
-        // For Soul Harvest specifically, require at least 1 shard
-        if (ability.effect === 'soul_harvest') {
-            const warlock = this.player as { soulShards?: number };
-            if (!warlock.soulShards || warlock.soulShards === 0) {
-                return {
-                    abilityName: ability.name,
-                    success: false,
-                    enemiesKilled: [],
-                    message: `No soul shards to consume!`
-                };
-            }
-        }
-
-        // Consume mana and set cooldown
-        this.player.useMana(ability.manaCost);
-        ability.currentCooldown = ability.cooldown;
-
-        const enemiesKilled: string[] = [];
-        let totalDamage = 0;
-        let totalHealing = 0;
-        let message = '';
+        // Validate the target before anything is spent.
         const targetType = ability.targetType ?? 'enemy';
+        const targets = targetType === 'all_enemies' ? [...this.enemies]
+            : targetType === 'enemy' ? this.enemies.filter(e => e.id === targetId) : [];
+        if (targetType !== 'self' && targets.length === 0) return fail('Target not found');
 
-        // === STEP 1: Handle resource costs ===
-        if (ability.resourceCost) {
-            if (ability.resourceCost.type === 'health') {
-                const healthCost = ability.resourceCost.percent 
-                    ? Math.floor(this.player.stats.health * (ability.resourceCost.percent / 100))
-                    : (ability.resourceCost.flat ?? 0);
-                this.player.stats.health -= healthCost;
-                this.updateCombatantHealth(this.player.id, this.player.stats.health);
-                this.state.log.push(`${this.player.name} sacrifices ${healthCost} HP!`);
-            }
+        const player = this.player;
+        const healthCost = this.healthCost(ability);
+        player.useMana(ability.manaCost);
+        ability.currentCooldown = ability.cooldown;
+        this.log(`${player.name} uses ${ability.name}.`);
+        if (healthCost > 0) {
+            this.log(`${player.name} gives up ${healthCost} health.`, 'bad');
+            this.hurtPlayer(healthCost);
         }
 
-        // === STEP 2: Handle resource gains ===
-        if (ability.resourceGain) {
-            if (ability.resourceGain.type === 'mana') {
-                const manaGain = ability.resourceGain.percent 
-                    ? Math.floor(this.player.getMaxMana() * (ability.resourceGain.percent / 100))
-                    : (ability.resourceGain.flat ?? 0);
-                const actualGain = this.player.restoreMana(manaGain);
-                this.state.log.push(`${this.player.name} restores ${actualGain} mana!`);
-                message = `${this.player.name} uses ${ability.name}!`;
-            }
-            if (ability.resourceGain.type === 'health') {
-                const healthGain = ability.resourceGain.percent 
-                    ? Math.floor(this.player.getMaxHealth() * (ability.resourceGain.percent / 100))
-                    : (ability.resourceGain.flat ?? 0);
-                totalHealing = this.player.heal(healthGain);
+        const result: AbilityResult = {
+            abilityName: ability.name, success: true, isAoe: targetType === 'all_enemies', enemiesKilled: [],
+            message: `${player.name} uses ${ability.name}.`
+        };
+        let healing = 0;
+
+        const gain = ability.resourceGain;
+        if (gain) {
+            const max = gain.type === 'mana' ? player.getMaxMana() : player.getMaxHealth();
+            const amount = gain.percent ? Math.floor(max * gain.percent / 100) : gain.flat ?? 0;
+            if (gain.type === 'mana') {
+                const restored = player.restoreMana(amount);
+                this.emit(player.id, 'mana', `+${restored} mana`);
+                this.log(`${player.name} recovers ${restored} mana.`, 'good');
+            } else {
+                healing += this.healPlayer(amount);
             }
         }
-
-        // === STEP 3: Handle full restore ===
         if (ability.fullRestore) {
-            this.player.stats.health = this.player.getMaxHealth();
-            this.player.stats.mana = this.player.getMaxMana();
-            for (const ab of this.player.abilities) {
-                ab.currentCooldown = 0;
-            }
-            message = `${this.player.name} uses ${ability.name}! Fully restored health, mana, and cooldowns!`;
-            this.state.log.push(message);
-            return {
-                abilityName: ability.name,
-                success: true,
-                healing: this.player.getMaxHealth(),
-                effectApplied: 'full_restore',
-                enemiesKilled: [],
-                message
-            };
+            healing += this.healPlayer(player.getMaxHealth());
+            player.restoreMana(player.getMaxMana());
+            for (const other of player.getAllAbilities()) if (other !== ability) other.currentCooldown = 0;
+            this.log(`${player.name} is fully restored.`, 'good');
         }
-
-        // === STEP 4: Handle invulnerability ===
         if (ability.invulnerable) {
-            this.player.applyBuff(ability.name, { defense: 999 }, 1);
-            message = `${this.player.name} uses ${ability.name} and becomes temporarily invulnerable!`;
-            this.state.log.push(message);
-            return {
-                abilityName: ability.name,
-                success: true,
-                effectApplied: 'invulnerable',
-                enemiesKilled: [],
-                message
-            };
+            this.invulnerable = true;
+            result.effectApplied = 'invulnerable';
+            this.log(`Nothing can hurt ${player.name} until next turn.`, 'good');
         }
-
-        // === STEP 5: Handle self-buffs ===
         if (ability.selfBuff) {
-            const buffType = ability.selfBuff.type;
-            const duration = ability.selfBuff.duration;
-            const value = ability.selfBuff.value ?? 25;
-            
-            if (buffType === 'strengthen') {
-                const attackBonus = Math.floor(this.player.getAttackPower() * (value / 100));
-                this.player.applyBuff(ability.name, { attack: attackBonus }, duration);
-                message = `${this.player.name} uses ${ability.name}, increasing attack by ${attackBonus} for ${duration} turns!`;
-            } else if (buffType === 'fortify') {
-                const defenseBonus = Math.floor(this.player.getDefense() * (value / 100));
-                this.player.applyBuff(ability.name, { defense: defenseBonus }, duration);
-                message = `${this.player.name} uses ${ability.name}, increasing defense by ${defenseBonus} for ${duration} turns!`;
-            } else if (buffType === 'regeneration') {
-                this.applyStatusEffect(this.player.id, StatusEffectType.REGENERATION, duration, ability.name, this.player.level, value);
-                message = `${this.player.name} uses ${ability.name}, gaining regeneration for ${duration} turns!`;
-            }
-            
-            this.state.log.push(message);
-            return {
-                abilityName: ability.name,
-                success: true,
-                effectApplied: buffType,
-                enemiesKilled: [],
-                message
-            };
-        }
-
-        // === STEP 6: Handle healing (self-target) ===
-        if (ability.healing && targetType === 'self') {
-            let healAmount: number;
-            if (ability.healingCalc === 'percent_max_hp') {
-                healAmount = Math.floor(this.player.getMaxHealth() * (ability.healing / 100));
-            } else {
-                healAmount = ability.healing;
-            }
-            totalHealing = this.player.heal(healAmount);
-            message = `${this.player.name} uses ${ability.name} and heals for ${totalHealing} HP!`;
-            this.state.log.push(message);
-            return {
-                abilityName: ability.name,
-                success: true,
-                healing: totalHealing,
-                enemiesKilled: [],
-                message
-            };
-        }
-
-        // === STEP 7: Handle status effects on enemies (no damage) - with saving throws ===
-        if (ability.statusEffect && !ability.damage && targetType === 'enemy') {
-            const target = this.enemies.find(e => e.id === targetId);
-            if (!target) {
-                return {
-                    abilityName: ability.name,
-                    success: false,
-                    enemiesKilled: [],
-                    message: 'Target not found'
-                };
-            }
-
-            // Determine if target gets a saving throw
-            const saveType = ability.saveType;
-            const abilityType = ability.abilityType ?? 'spell';
-            
-            if (saveType && abilityType === 'status_debuff') {
-                // Calculate save DC based on caster type
-                const saveDC = this.player.getSpellSaveDC();
-                
-                // Target rolls saving throw
-                const saveResult = this.rollEnemySavingThrow(target, saveType, saveDC);
-                const saveDetails = `[${saveResult.roll}+${saveResult.modifier}=${saveResult.total} vs DC ${saveResult.dc}]`;
-                
-                if (saveResult.success) {
-                    // Target resisted the effect
-                    message = `${this.player.name} uses ${ability.name} on ${target.name}, but ${target.name} resists! ${saveDetails}`;
-                    this.state.log.push(message);
-                    return {
-                        abilityName: ability.name,
-                        success: true, // Ability was used, target just saved
-                        effectApplied: undefined,
-                        enemiesKilled: [],
-                        message
-                    };
-                }
-                
-                // Target failed the save - apply the effect
-                this.state.log.push(`${target.name} fails ${saveType.toUpperCase()} save! ${saveDetails}`);
-            }
-
-            // Apply the status effect
-            const effectType = this.mapStatusEffectType(ability.statusEffect.type);
-            if (effectType) {
-                this.applyStatusEffect(
-                    target.id,
-                    effectType,
-                    ability.statusEffect.duration,
-                    ability.name,
-                    this.player.level,
-                    ability.statusEffect.value
-                );
-            }
-            
-            message = `${this.player.name} uses ${ability.name} on ${target.name}! ${target.name} is ${ability.statusEffect.type}ed!`;
-            this.state.log.push(message);
-            return {
-                abilityName: ability.name,
-                success: true,
-                effectApplied: ability.statusEffect.type,
-                enemiesKilled: [],
-                message
-            };
-        }
-
-        // === STEP 8: Calculate damage ===
-        let baseDamage = 0;
-        let damageRollDetails = ''; // For logging dice rolls
-        
-        // Priority 1: Spell damage dice (D&D cantrip-style scaling)
-        if (ability.spellDamageDice) {
-            // Calculate number of dice based on level: +1 die every 4 levels
-            // Level 1-4: 1 die, Level 5-8: 2 dice, Level 9-12: 3 dice, etc.
-            const extraDice = Math.floor(this.player.level / 4);
-            const totalDice = 1 + extraDice;
-            
-            // Parse the dice notation (e.g., "1d10" -> "d10")
-            const diceType = ability.spellDamageDice.replace(/^\d+/, ''); // Remove leading number
-            const scaledDice = `${totalDice}${diceType}`;
-            
-            baseDamage = rollDice(scaledDice);
-            damageRollDetails = `(${scaledDice}=${baseDamage})`;
-            
-            // Add spellcasting modifier (INT mod)
-            const spellMod = this.player.getModifier('Intelligence');
-            baseDamage += spellMod;
-            if (spellMod !== 0) {
-                damageRollDetails = `(${scaledDice}+${spellMod}=${baseDamage})`;
+            const type = ability.selfBuff.type as StatusEffectType;
+            this.applyStatusEffect(player.id, type, ability.selfBuff.duration, ability.name, player.level, ability.selfBuff.value);
+            result.effectApplied = type;
+            if (ability.resourceCost?.type === 'health_per_turn') {
+                const effect = this.getStatusEffects(player.id).find(e => e.type === type);
+                if (effect) effect.drain = Math.floor(player.getMaxHealth() * (ability.resourceCost.percent ?? 0) / 100);
             }
         }
-        // Priority 2: Multiplier-based (Fighter physical abilities)
-        else if (ability.damage && ability.damageCalc === 'multiplier') {
-            const attackDamage = this.player.basicAttack().damage;
-            baseDamage = Math.floor(attackDamage * ability.damage);
+        if (ability.healing) {
+            healing += this.healPlayer(ability.healingCalc === 'percent_max_hp'
+                ? Math.floor(player.getMaxHealth() * ability.healing / 100)
+                : ability.healing);
         }
-        // Priority 3: Flat damage with level scaling (legacy/fallback)
-        else if (ability.damage) {
-            const levelScale = ability.levelScaling ?? 1.0;
-            baseDamage = ability.damage + Math.floor(this.player.level * levelScale);
+        if (healing > 0) {
+            result.healing = healing;
+            this.log(`${player.name} recovers ${healing} health.`, 'good');
         }
 
-        // Handle soul shard bonus damage
-        if (ability.consumesShards) {
-            const warlock = this.player as { soulShards?: number };
-            if (warlock.soulShards && warlock.soulShards > 0) {
-                const shardBonus = warlock.soulShards * (ability.damagePerShard ?? 0);
-                
-                // For Soul Harvest, damage IS per shard (not bonus)
-                if (ability.effect === 'soul_harvest') {
-                    baseDamage = baseDamage * warlock.soulShards;
-                    this.state.log.push(`${ability.name} consumes ${warlock.soulShards} soul shards!`);
-                } else if (shardBonus > 0) {
-                    baseDamage += shardBonus;
-                    this.state.log.push(`Soul shards add ${shardBonus} bonus damage!`);
+        if (targets.length > 0) {
+            const damage = this.strikeWithAbility(ability, targets, result);
+            if (damage > 0) {
+                result.damage = damage;
+                if (ability.lifestealPercent) {
+                    const drained = this.healPlayer(Math.floor(damage * ability.lifestealPercent / 100));
+                    result.healing = (result.healing ?? 0) + drained;
+                    if (drained > 0) this.log(`${player.name} drains ${drained} health.`, 'good');
                 }
-                warlock.soulShards = 0;
             }
+            // Points are earned by landing a hit, not by swinging.
+            if (damage > 0) this.gainPoint(ability);
+        } else {
+            this.gainPoint(ability);
         }
 
-        // === STEP 9: Apply damage to targets (with hit rolls) ===
-        if (baseDamage > 0) {
-            const abilityType = ability.abilityType ?? 'spell'; // Default to spell for backwards compatibility
-            
-            if (targetType === 'all_enemies') {
-                // AOE damage - roll once, apply to all
-                const aliveEnemies = this.enemies.filter(e => e.health > 0);
-                
-                for (const enemy of aliveEnemies) {
-                    // Roll to hit based on ability type
-                    const attackRoll = abilityType === 'physical' 
-                        ? this.rollPhysicalAbilityAttack(enemy.defense)
-                        : this.rollSpellAttack(enemy.defense);
-                    
-                    const rollBonus = attackRoll.total - attackRoll.roll;
-                    const rollDetails = `[${attackRoll.roll}+${rollBonus}=${attackRoll.total} vs AC ${attackRoll.targetDefense}]`;
-                    
-                    if (!attackRoll.isHit) {
-                        // Miss
-                        if (attackRoll.isNatural1) {
-                            this.state.log.push(`${ability.name} ${rollDetails} <span class="log-miss">fumbles against ${enemy.name}!</span>`);
-                        } else {
-                            this.state.log.push(`${ability.name} ${rollDetails} <span class="log-miss">misses ${enemy.name}!</span>`);
-                        }
-                        continue;
-                    }
-                    
-                    // Hit - apply damage
-                    const damageModifier = this.getDamageReceivedModifier(enemy.id);
-                    let finalDamage = Math.max(1, Math.floor(baseDamage * damageModifier));
-                    
-                    // Crit on natural 20
-                    if (attackRoll.isNatural20) {
-                        finalDamage = Math.floor(finalDamage * this.player.getCritMultiplier());
-                        this.state.log.push(`${ability.name} ${rollDetails} <span class="log-crit">CRITS ${enemy.name}</span> for ${finalDamage} damage!`);
-                    } else {
-                        this.state.log.push(`${ability.name} ${rollDetails} hits ${enemy.name} for ${finalDamage} damage!`);
-                    }
-                    
-                    enemy.health = Math.max(0, enemy.health - finalDamage);
-                    this.updateCombatantHealth(enemy.id, enemy.health);
-                    totalDamage += finalDamage;
-                    
-                    if (enemy.health <= 0) {
-                        enemiesKilled.push(enemy.id);
-                        this.state.log.push(`${enemy.name} is defeated!`);
-                    }
-                }
-                
-                // Remove dead enemies
-                for (const id of enemiesKilled) {
-                    this.removeDeadEnemy(id);
-                }
-                
-                message = `${this.player.name} uses ${ability.name}, dealing ${totalDamage} total damage!`;
-            } else {
-                // Single target damage
-                const target = this.enemies.find(e => e.id === targetId);
-                if (!target) {
-                    return {
-                        abilityName: ability.name,
-                        success: false,
-                        enemiesKilled: [],
-                        message: 'Target not found'
-                    };
-                }
-
-                // Roll to hit based on ability type
-                const attackRoll = abilityType === 'physical' 
-                    ? this.rollPhysicalAbilityAttack(target.defense)
-                    : this.rollSpellAttack(target.defense);
-                
-                const rollBonus = attackRoll.total - attackRoll.roll;
-                const rollDetails = `[${attackRoll.roll}+${rollBonus}=${attackRoll.total} vs AC ${attackRoll.targetDefense}]`;
-                
-                if (!attackRoll.isHit) {
-                    // Miss - still consume mana/cooldown but no damage
-                    if (attackRoll.isNatural1) {
-                        message = `${this.player.name} uses ${ability.name} but fumbles! (rolled 1)`;
-                    } else {
-                        message = `${this.player.name} uses ${ability.name} on ${target.name} but misses! (${rollDetails})`;
-                    }
-                    this.state.log.push(message);
-                    
-                    return {
-                        abilityName: ability.name,
-                        success: true, // Ability was used, just missed
-                        damage: 0,
-                        enemiesKilled: [],
-                        message
-                    };
-                }
-
-                // Hit - calculate and apply damage
-                const damageModifier = this.getDamageReceivedModifier(target.id);
-                totalDamage = Math.max(1, Math.floor(baseDamage * damageModifier));
-                
-                // Crit on natural 20
-                const isCrit = attackRoll.isNatural20;
-                if (isCrit) {
-                    totalDamage = Math.floor(totalDamage * this.player.getCritMultiplier());
-                }
-                
-                target.health = Math.max(0, target.health - totalDamage);
-                this.updateCombatantHealth(target.id, target.health);
-                
-                if (isCrit) {
-                    this.state.log.push(`${ability.name} ${rollDetails} <span class="log-crit">CRITS ${target.name}</span> for ${totalDamage} damage!`);
-                } else {
-                    this.state.log.push(`${ability.name} ${rollDetails} hits ${target.name} for ${totalDamage} damage!`);
-                }
-
-                // Apply status effect to target if ability has one (with saving throw if applicable)
-                if (ability.statusEffect && target.health > 0) {
-                    const effectType = this.mapStatusEffectType(ability.statusEffect.type);
-                    if (effectType) {
-                        let effectApplied = true;
-                        
-                        // Check if target gets a saving throw
-                        if (ability.saveType) {
-                            const saveDC = abilityType === 'physical' 
-                                ? this.player.getPhysicalSaveDC()
-                                : this.player.getSpellSaveDC();
-                            
-                            const saveResult = this.rollEnemySavingThrow(target, ability.saveType, saveDC);
-                            const saveDetails = `[${saveResult.roll}+${saveResult.modifier}=${saveResult.total} vs DC ${saveResult.dc}]`;
-                            
-                            if (saveResult.success) {
-                                this.state.log.push(`${target.name} resists ${ability.statusEffect.type}! ${saveDetails}`);
-                                effectApplied = false;
-                            } else {
-                                this.state.log.push(`${target.name} fails ${ability.saveType.toUpperCase()} save! ${saveDetails}`);
-                            }
-                        }
-                        
-                        if (effectApplied) {
-                            this.applyStatusEffect(
-                                target.id,
-                                effectType,
-                                ability.statusEffect.duration,
-                                ability.name,
-                                this.player.level,
-                                ability.statusEffect.value
-                            );
-                            this.state.log.push(`${target.name} is ${ability.statusEffect.type}ned!`);
-                        }
-                    }
-                }
-
-                if (target.health <= 0) {
-                    enemiesKilled.push(target.id);
-                    this.state.log.push(`${target.name} is defeated!`);
-                    this.removeDeadEnemy(target.id);
-                }
-
-                message = `${this.player.name} uses ${ability.name} on ${target.name} for ${totalDamage} damage!`;
-            }
-        }
-
-        // === STEP 10: Handle lifesteal ===
-        if (ability.lifestealPercent && totalDamage > 0) {
-            totalHealing = this.player.heal(Math.floor(totalDamage * (ability.lifestealPercent / 100)));
-            this.state.log.push(`${this.player.name} heals for ${totalHealing} HP!`);
-            message += ` Healed for ${totalHealing}!`;
-        }
-
-        // Check combat end
         this.checkCombatEnd();
-
-        // If no message was set, use a generic one
-        if (!message) {
-            message = `${this.player.name} uses ${ability.name}!`;
-            this.state.log.push(message);
-        }
-
-        return {
-            abilityName: ability.name,
-            success: true,
-            damage: totalDamage || undefined,
-            healing: totalHealing || undefined,
-            isAoe: targetType === 'all_enemies',
-            enemiesKilled,
-            message
-        };
+        return result;
     }
 
-    /**
-     * Maps a string status effect type to the StatusEffectType enum.
-     */
-    private mapStatusEffectType(type: string): StatusEffectType | null {
-        const mapping: Record<string, StatusEffectType> = {
-            'stun': StatusEffectType.STUN,
-            'freeze': StatusEffectType.FREEZE,
-            'sleep': StatusEffectType.SLEEP,
-            'poison': StatusEffectType.POISON,
-            'burn': StatusEffectType.BURN,
-            'bleed': StatusEffectType.BLEED,
-            'slow': StatusEffectType.SLOW,
-            'weaken': StatusEffectType.WEAKEN,
-            'vulnerable': StatusEffectType.VULNERABLE,
-            'haste': StatusEffectType.HASTE,
-            'strengthen': StatusEffectType.STRENGTHEN,
-            'fortify': StatusEffectType.FORTIFY,
-            'regeneration': StatusEffectType.REGENERATION
-        };
-        return mapping[type.toLowerCase()] ?? null;
+    private gainPoint(ability: Ability): void {
+        const player = this.player;
+        if (ability.effect === 'gain_blood_point' && (player as BloodAssassin).gainBloodPoint()) {
+            this.log(`${player.name} gains a blood point.`, 'status');
+        }
+        if (ability.effect === 'gain_gust_point' && (player as Zephyr).gainGustPoint()) {
+            this.log(`${player.name} gains a gust point.`, 'status');
+        }
     }
 
-    /**
-     * Execute an enemy attack against the player.
-     * 
-     * @param enemyId - ID of the attacking enemy
-     * @returns AttackResult with full attack details
-     */
-    enemyAttack(enemyId: string): AttackResult {
-        const enemy = this.enemies.find(e => e.id === enemyId);
-        if (!enemy) {
-            throw new Error(`Enemy with ID ${enemyId} not found`);
+    /** Rolls an ability's damage once, spending any class resource it consumes. */
+    private rollAbilityDamage(ability: Ability): number {
+        const player = this.player;
+        const levelDice = Math.floor(player.level / 4);
+        if (ability.spellDamageDice) {
+            const { count, die } = parseDice(ability.spellDamageDice);
+            const bonus = player.getSpellDamageBonus();
+            const spend = (points: number) => rollDice(`${count * points + levelDice}d${die}`) + bonus;
+
+            if (ability.consumesBloodPoints) {
+                const assassin = player as BloodAssassin;
+                const points = assassin.bloodPoints;
+                assassin.bloodPoints = 0;
+                return spend(points);
+            }
+            if (ability.consumesGustPoints) {
+                const zephyr = player as Zephyr;
+                const points = zephyr.gustPoints;
+                zephyr.gustPoints = 0;
+                return spend(points);
+            }
+            if (ability.consumesShards) {
+                const warlock = player as Warlock;
+                const shards = warlock.soulShards;
+                warlock.soulShards = 0;
+                if (ability.effect === 'soul_harvest') return (rollDice(`${count + levelDice}d${die}`) + bonus) * shards;
+                return spend(1) + (shards > 0 ? rollDice(`${shards}d${die}`) : 0);
+            }
+            return spend(1);
+        }
+        if (ability.damage) return ability.damage + Math.floor(player.level * (ability.levelScaling ?? 1)) + player.getSpellDamageBonus();
+        return 0;
+    }
+
+    /** Resolves an ability against its targets. Returns total damage dealt. */
+    private strikeWithAbility(ability: Ability, targets: Enemy[], result: AbilityResult): number {
+        const player = this.player;
+        const isWeapon = ability.damageCalc === 'multiplier';
+        const hasDamage = isWeapon || !!ability.damage || !!ability.spellDamageDice;
+        const rolled = hasDamage && !isWeapon ? this.rollAbilityDamage(ability) : 0;
+        let total = 0;
+
+        for (const target of targets) {
+            let landed = true;
+            if (isWeapon) {
+                const strike = this.weaponStrike(target, ability.damage ?? 1, 'strikes');
+                landed = strike.damage !== null;
+                total += strike.damage?.finalDamage ?? 0;
+            } else if (hasDamage) {
+                const roll = this.rollAttack(player.getSpellAttackBonus() - this.hitPenalty(player.id), target.defense);
+                landed = roll.isHit;
+                if (!landed) {
+                    this.log(`${ability.name} misses ${target.name} ${this.describeRoll(roll)}.`, 'miss');
+                    this.emit(target.id, 'miss', 'Miss');
+                } else {
+                    const isCrit = roll.isNatural20 || this.chance(player.getCritChance());
+                    const line = this.state.log.length;
+                    const damage = this.hitEnemy(target, Math.floor(
+                        rolled * this.playerDamageMultiplier(target) * (isCrit ? player.getCritMultiplier() : 1)), isCrit);
+                    this.state.log.splice(line, 0, {
+                        text: `${ability.name} hits ${target.name} for ${damage}${isCrit ? ', a critical hit' : ''} ${this.describeRoll(roll)}.`,
+                        tone: isCrit ? 'crit' : 'good'
+                    });
+                    total += damage;
+                }
+            }
+            if (target.health <= 0) result.enemiesKilled.push(target.id);
+            else if (landed && ability.statusEffect) this.inflict(ability, target, result);
+        }
+        return total;
+    }
+
+    private inflict(ability: Ability, target: Enemy, result: AbilityResult): void {
+        const effect = ability.statusEffect!;
+        const type = effect.type as StatusEffectType;
+        if (ability.saveType) {
+            const dc = ability.abilityType === 'physical' ? this.player.getPhysicalSaveDC() : this.player.getSpellSaveDC();
+            const save = this.rollEnemySavingThrow(target, ability.saveType, dc);
+            if (save.success) {
+                this.log(`${target.name} resists ${EFFECTS[type].name} (rolled ${save.total} against ${dc}).`, 'miss');
+                this.emit(target.id, 'status', 'Resisted');
+                return;
+            }
+        }
+        // Flat damage over time from abilities keeps pace with the player.
+        const value = effect.value && EFFECTS[type].category === StatusEffectCategory.DOT
+            ? effect.value + Math.floor(this.player.level * 0.75)
+            : effect.value || undefined;
+        if (this.applyStatusEffect(target.id, type, effect.duration, ability.name, this.player.level, value).applied) {
+            result.effectApplied = effect.type;
+        }
+    }
+
+    // ========================================================================
+    // ENEMY ACTIONS
+    // ========================================================================
+
+    /** Chooses what an enemy will do next. Never repeats a special action. */
+    private planIntent(enemy: Enemy): EnemyIntent {
+        const attack: EnemyIntent = { kind: 'attack', name: 'Attack', power: 1 };
+        // The weakest creatures only bite. Early floors should teach, not surprise.
+        if (enemy.challengeRating < 0.25) return attack;
+        if (enemy.intent && enemy.intent.kind !== 'attack') return attack;
+
+        const roll = isRNGInitialized() ? getRNG().nextFloat() : Math.random();
+        const special = enemy.isBoss ? 0.6 : 0.42;
+        if (roll > special) return attack;
+        if (roll < special * 0.4) return { kind: 'heavy', name: 'Heavy blow', power: 1.8 };
+        if (roll < special * 0.85) return { kind: 'afflict', ...SIGNATURE_MOVES[enemy.type] };
+        return { kind: 'guard', name: 'Brace', power: 0 };
+    }
+
+    /** Expected damage range of an enemy's next action before dodges, for the intent display. */
+    previewIntent(enemy: Enemy): { min: number; max: number } | null {
+        const intent = enemy.intent;
+        if (!intent || intent.power === 0) return null;
+        const { count, die } = parseDice(this.getEnemyDamageDice(enemy));
+        const scale = intent.power * this.enemyDamageMultiplier(enemy);
+        const reduction = CombatEngine.reduction(this.player.getDefense());
+        const range = (roll: number) => Math.max(1, Math.floor(
+            Math.max(1, Math.floor((roll + enemy.attackPower) * scale) - reduction) * this.playerDamageTaken()));
+        return { min: range(count), max: range(count * die) };
+    }
+
+    private enemyDamageMultiplier(enemy: Enemy): number {
+        return (enemy.damageMultiplier ?? 1) * (1 + this.getEffectiveAttackModifier(enemy.id) / 100);
+    }
+
+    private playerDamageTaken(): number {
+        return this.getDamageReceivedModifier(this.player.id) * (this.guarding ? 0.5 : 1);
+    }
+
+    /** Runs the current enemy's whole turn: effects, action, next intent. */
+    enemyTurn(enemyId: string): AttackResult | null {
+        const { isIncapacitated } = this.startTurn();
+        const enemy = this.findEnemy(enemyId);
+        if (!enemy || this.state.status !== CombatStatus.IN_PROGRESS) return null;
+
+        if (enemy.affix === 'regenerating' && enemy.health < enemy.maxHealth) {
+            const amount = Math.max(1, Math.floor(enemy.maxHealth * 0.04));
+            this.setEnemyHealth(enemy, enemy.health + amount);
+            this.emit(enemy.id, 'heal', `+${amount}`);
+            this.log(`${enemy.name} knits itself together, healing ${amount}.`, 'bad');
+        }
+        // A stunned enemy loses the action it was preparing.
+        if (isIncapacitated) {
+            enemy.intent = this.planIntent(enemy);
+            return null;
         }
 
+        const intent = enemy.intent ?? { kind: 'attack', name: 'Attack', power: 1 };
+        let result: AttackResult | null = null;
+        if (intent.kind === 'guard') {
+            this.log(`${enemy.name} braces itself.`, 'status');
+            this.applyStatusEffect(enemy.id, StatusEffectType.FORTIFY, 1, intent.name, 1, 40);
+        } else {
+            result = this.enemyAttack(enemyId, intent);
+        }
+        enemy.intent = this.planIntent(enemy);
+        return result;
+    }
+
+    /** An enemy attacks the player, using `intent` if given or a plain attack otherwise. */
+    enemyAttack(enemyId: string, intent: EnemyIntent = { kind: 'attack', name: 'Attack', power: 1 }): AttackResult {
+        const enemy = this.findEnemy(enemyId);
+        if (!enemy) throw new Error(`Enemy with ID ${enemyId} not found`);
+        const player = this.player;
         const attacker = this.enemyToCombatant(enemy);
         const defender = this.playerToCombatant();
+        const attackRoll = this.rollAttack(enemy.attackPower - this.hitPenalty(enemy.id), player.getDefense());
+        const avoided: AttackResult = { attacker, defender, attackRoll, damage: null, defenderDied: false };
+        const verb = intent.kind === 'attack' ? 'attacks' : `uses ${intent.name} on`;
 
-        // Roll attack
-        const attackBonus = this.getEnemyAttackBonus(enemy);
-        const attackRoll = this.rollAttack(attackBonus, this.player.getDefense());
-
-        let damage: DamageResult | null = null;
-        let defenderDied = false;
-
-        if (attackRoll.isHit) {
-            // Enemies use attackPower as their damage base (no weapon dice)
-            // Simulate with a dice roll based on CR
-            const enemyDice = this.getEnemyDamageDice(enemy);
-            
-            // Calculate damage (enemies have ~10% crit chance, 1.5x multiplier)
-            damage = this.calculateDamage(
-                enemy.attackPower,
-                enemyDice,
-                this.player.getDefense(),
-                10, // Enemy crit chance
-                1.5, // Enemy crit multiplier
-                attackRoll.isNatural20
-            );
-
-            // Apply vulnerability/fortify modifier
-            const damageModifier = this.getDamageReceivedModifier(this.player.id);
-            damage.finalDamage = Math.max(1, Math.floor(damage.finalDamage * damageModifier));
-
-            // Break sleep on damage
-            this.breakSleepOnDamage(this.player.id);
-
-            // Apply damage to player (use raw - reduction already calculated)
-            this.player.takeDamageRaw(damage.finalDamage);
-            defenderDied = !this.player.isAlive();
-
-            // Update combatant in turn order
-            this.updateCombatantHealth(this.player.id, this.player.stats.health);
-
-            // Log the attack with full details (format bonus with proper sign to avoid "+-1")
-            const rollBonus = attackRoll.total - attackRoll.roll;
-            const rollBonusStr = rollBonus >= 0 ? `+${rollBonus}` : `${rollBonus}`;
-            const atkBonusStr = damage.attackBonus >= 0 ? `+${damage.attackBonus}` : `${damage.attackBonus}`;
-            
-            const rollDetails = `[${attackRoll.roll}${rollBonusStr}=${attackRoll.total} vs AC ${attackRoll.targetDefense}]`;
-            const damageDetails = `${damage.weaponDiceNotation}(${damage.weaponDamageRoll})${atkBonusStr}=${damage.baseDamage}`;
-            const reductionDetails = damage.damageReduction > 0 ? ` -${damage.damageReduction} armor` : '';
-            
-            if (damage.isCritical) {
-                this.state.log.push(
-                    `${attacker.name} ${rollDetails} CRIT! ${damageDetails}×${damage.critMultiplier}=${damage.damageAfterCrit}${reductionDetails} → ${damage.finalDamage} damage to ${defender.name}!`
-                );
-            } else {
-                this.state.log.push(
-                    `${attacker.name} ${rollDetails} HIT! ${damageDetails}${reductionDetails} → ${damage.finalDamage} damage to ${defender.name}.`
-                );
-            }
-
-            if (defenderDied) {
-                this.state.log.push(`${defender.name} has fallen!`);
-            }
-        } else {
-            // Log miss with roll details (format bonus with proper sign)
-            const rollBonus = attackRoll.total - attackRoll.roll;
-            const rollBonusStr = rollBonus >= 0 ? `+${rollBonus}` : `${rollBonus}`;
-            const rollDetails = `[${attackRoll.roll}${rollBonusStr}=${attackRoll.total} vs AC ${attackRoll.targetDefense}]`;
-            if (attackRoll.isNatural1) {
-                this.state.log.push(`${attacker.name} ${rollDetails} CRITICAL MISS!`);
-            } else {
-                this.state.log.push(`${attacker.name} ${rollDetails} MISS.`);
-            }
+        if (this.invulnerable) {
+            this.log(`${enemy.name} ${verb} ${player.name}, but nothing gets through.`, 'good');
+            this.emit(player.id, 'dodge', 'Immune');
+            return avoided;
+        }
+        if (!attackRoll.isHit) {
+            this.log(`${enemy.name} ${verb} ${player.name} and misses ${this.describeRoll(attackRoll)}.`, 'miss');
+            this.emit(player.id, 'miss', 'Miss');
+            return avoided;
+        }
+        if (this.chance(this.getDodgeChance())) {
+            this.log(`${player.name} dodges ${enemy.name}.`, 'good');
+            this.emit(player.id, 'dodge', 'Dodge');
+            return avoided;
         }
 
-        // Check for defeat
-        this.checkCombatEnd();
+        const damage = this.calculateDamage(enemy.attackPower, this.getEnemyDamageDice(enemy), player.getDefense(),
+            5, 1.5, attackRoll.isNatural20, intent.power * this.enemyDamageMultiplier(enemy));
+        damage.finalDamage = Math.max(1, Math.floor(damage.finalDamage * this.playerDamageTaken()));
+        this.breakSleepOnDamage(player.id);
+        this.log(`${enemy.name} ${verb} ${player.name} for ${damage.finalDamage}${damage.isCritical ? ', a critical hit' : ''} ${this.describeRoll(attackRoll)}.`,
+            'bad');
+        this.hurtPlayer(damage.finalDamage, damage.isCritical);
 
-        return {
-            attacker,
-            defender,
-            attackRoll,
-            damage,
-            defenderDied
-        };
+        if (player.isAlive()) {
+            if (intent.effect) {
+                this.applyStatusEffect(player.id, intent.effect as StatusEffectType, intent.duration ?? 2, intent.name,
+                    Math.max(1, Math.floor(enemy.challengeRating / 2)));
+            } else if (enemy.affix === 'venomous') {
+                this.applyStatusEffect(player.id, StatusEffectType.POISON, 2, enemy.name, 1);
+            }
+        } else {
+            this.log(`${player.name} has fallen.`, 'bad');
+        }
+        if (enemy.affix === 'vampiric') {
+            const drained = Math.floor(damage.finalDamage / 2);
+            this.setEnemyHealth(enemy, enemy.health + drained);
+            this.emit(enemy.id, 'heal', `+${drained}`);
+        }
+        const reflected = player.getPassiveEffectValue(PassiveEffectType.THORNS)
+            + Math.floor(damage.finalDamage * player.getPassiveEffectValue(PassiveEffectType.DAMAGE_REFLECT) / 100);
+        if (reflected > 0) {
+            this.log(`${enemy.name} takes ${reflected} in return.`, 'good');
+            this.setEnemyHealth(enemy, enemy.health - reflected);
+            this.emit(enemy.id, 'damage', `${reflected}`);
+            if (enemy.health <= 0) {
+                this.log(`${enemy.name} is defeated.`, 'good');
+                this.removeDeadEnemy(enemy.id);
+            } else {
+                this.checkEnrage(enemy);
+            }
+        }
+        this.checkCombatEnd();
+        return { attacker, defender, attackRoll, damage, defenderDied: !player.isAlive() };
     }
 
-    /**
-     * Get damage dice for an enemy based on CR.
-     */
+    /** The player's chance to dodge an attack that would otherwise hit, in percent. */
+    getDodgeChance(): number {
+        const player = this.player;
+        return player.getPassiveEffectValue(PassiveEffectType.EVASION)
+            + (this.hasStatusEffect(player.id, StatusEffectType.HASTE) ? HASTE_DODGE : 0)
+            + (player.playerClass === PlayerClass.ZEPHYR ? (player as Zephyr).getGustDodgeBonus() : 0);
+    }
+
     private getEnemyDamageDice(enemy: Enemy): string {
         const cr = enemy.challengeRating;
         if (cr <= 0.5) return '1d4';
@@ -1729,170 +1082,95 @@ export class CombatEngine {
         return '2d12';
     }
 
-    // =========================================================================
-    // TURN MANAGEMENT
-    // =========================================================================
+    // ========================================================================
+    // TURNS
+    // ========================================================================
 
-    /**
-     * Get the current combatant whose turn it is.
-     */
     getCurrentTurn(): TurnOrderEntry | null {
-        if (this.state.status !== CombatStatus.IN_PROGRESS) {
-            return null;
-        }
+        if (this.state.status !== CombatStatus.IN_PROGRESS) return null;
         return this.state.turnOrder[this.state.currentTurnIndex] ?? null;
     }
 
-    /**
-     * Start the current combatant's turn.
-     * Processes status effects, ticks cooldowns, and returns whether they can act.
-     * 
-     * @returns StatusEffectTickResult with turn start information
-     */
+    /** Begins the current combatant's turn. Call once per turn, before it acts. */
     startTurn(): StatusEffectTickResult {
         const current = this.getCurrentTurn();
         if (!current) {
-            return {
-                processedEffects: [],
-                dotDamage: 0,
-                hotHealing: 0,
-                expiredEffects: [],
-                isIncapacitated: false,
-                messages: ['No current turn']
-            };
+            return { processedEffects: [], dotDamage: 0, hotHealing: 0, expiredEffects: [], isIncapacitated: false, messages: [] };
         }
-
-        // Tick player cooldowns and buffs at start of their turn
         if (current.combatant.isPlayer) {
-            this.player.endTurn(); // This ticks cooldowns and buffs
+            this.guarding = false;
+            this.invulnerable = false;
+            this.player.endTurn();
+            const regen = this.player.processPassiveEffects();
+            if (regen.healthRegen > 0) this.emit(this.player.id, 'heal', `+${regen.healthRegen}`);
+            this.syncPlayer();
         }
-
-        // Process status effects at turn start
         return this.processStatusEffects(current.combatant.id);
     }
 
-    /**
-     * Advance to the next turn.
-     * Handles round advancement when all combatants have acted.
-     */
     nextTurn(): TurnOrderEntry | null {
-        if (this.state.status !== CombatStatus.IN_PROGRESS) {
-            return null;
-        }
-
+        if (this.state.status !== CombatStatus.IN_PROGRESS) return null;
         this.state.currentTurnIndex++;
-
-        // Check if round is complete
         if (this.state.currentTurnIndex >= this.state.turnOrder.length) {
             this.state.currentTurnIndex = 0;
             this.state.round++;
-            this.state.log.push(`Round ${this.state.round}`);
+            this.sortTurnOrder();
         }
-
         return this.getCurrentTurn();
     }
 
-    /**
-     * Update a combatant's health in the turn order.
-     */
-    private updateCombatantHealth(id: string, newHealth: number): void {
-        const entry = this.state.turnOrder.find(e => e.combatant.id === id);
-        if (entry) {
-            entry.combatant.health = newHealth;
-        }
+    /** Puts every enemy ahead of the player for the first round. */
+    ambush(): void {
+        this.state.turnOrder.sort((a, b) => Number(a.combatant.isPlayer) - Number(b.combatant.isPlayer));
+        this.log('They were waiting for you.', 'bad');
     }
 
-    /**
-     * Remove a dead enemy from combat.
-     * Also grants soul shards to Warlock players.
-     */
     private removeDeadEnemy(enemyId: string): void {
-        // Grant soul shard to Warlock on enemy kill
-        const warlock = this.player as { soulShards?: number; maxSoulShards?: number; gainSoulShard?: () => boolean };
-        if (warlock.gainSoulShard) {
-            const gained = warlock.gainSoulShard();
-            if (gained) {
-                this.state.log.push(`${this.player.name} gains a soul shard! (${warlock.soulShards}/${warlock.maxSoulShards})`);
-            }
+        if (this.player.playerClass === PlayerClass.WARLOCK && (this.player as Warlock).gainSoulShard()) {
+            this.log(`${this.player.name} gains a soul shard.`, 'status');
         }
-        
-        // Remove from enemies array
-        const enemyIndex = this.enemies.findIndex(e => e.id === enemyId);
-        if (enemyIndex !== -1) {
-            this.enemies.splice(enemyIndex, 1);
-        }
-
-        // Remove from turn order
-        const turnIndex = this.state.turnOrder.findIndex(e => e.combatant.id === enemyId);
-        if (turnIndex !== -1) {
-            this.state.turnOrder.splice(turnIndex, 1);
-            
-            // Adjust current turn index if needed
-            if (turnIndex < this.state.currentTurnIndex) {
-                this.state.currentTurnIndex--;
-            } else if (turnIndex === this.state.currentTurnIndex) {
-                // Current combatant died, don't increment on next turn
-                this.state.currentTurnIndex--;
-            }
-        }
+        this.enemies = this.enemies.filter(e => e.id !== enemyId);
+        const index = this.state.turnOrder.findIndex(e => e.combatant.id === enemyId);
+        if (index === -1) return;
+        this.state.turnOrder.splice(index, 1);
+        // Step back so the next nextTurn() lands on whoever follows the dead combatant.
+        if (index <= this.state.currentTurnIndex) this.state.currentTurnIndex--;
     }
 
-    // =========================================================================
-    // COMBAT STATE
-    // =========================================================================
-
-    /**
-     * Check if combat has ended (victory or defeat).
-     */
     private checkCombatEnd(): void {
-        if (!this.player.isAlive()) {
-            this.state.status = CombatStatus.DEFEAT;
-            this.state.log.push('DEFEAT - You have been slain!');
-        } else if (this.enemies.length === 0) {
-            this.state.status = CombatStatus.VICTORY;
-            this.state.log.push('VICTORY - All enemies defeated!');
-        }
+        if (this.state.status !== CombatStatus.IN_PROGRESS) return;
+        if (!this.player.isAlive()) this.state.status = CombatStatus.DEFEAT;
+        else if (this.enemies.length === 0) this.state.status = CombatStatus.VICTORY;
     }
 
-    /**
-     * Get the current combat state.
-     */
+    // ========================================================================
+    // QUERIES
+    // ========================================================================
+
     getState(): CombatState {
         return { ...this.state };
     }
 
-    /**
-     * Get the current combat status.
-     */
     getStatus(): CombatStatus {
         return this.state.status;
     }
 
-    /**
-     * Get the combat log.
-     */
     getLog(): string[] {
-        return [...this.state.log];
+        return this.state.log.map(entry => entry.text);
     }
 
-    /**
-     * Get remaining enemies.
-     */
+    getLogEntries(): LogEntry[] {
+        return this.state.log;
+    }
+
     getEnemies(): Enemy[] {
         return [...this.enemies];
     }
 
-    /**
-     * Check if it's the player's turn.
-     */
     isPlayerTurn(): boolean {
-        const current = this.getCurrentTurn();
-        return current?.combatant.isPlayer ?? false;
+        return this.getCurrentTurn()?.combatant.isPlayer ?? false;
     }
 
-    /**
-     * Get all valid target IDs for the player.
-     */
     getValidTargets(): string[] {
         return this.enemies.map(e => e.id);
     }

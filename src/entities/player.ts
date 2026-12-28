@@ -138,7 +138,7 @@ export interface AbilityStatusEffect {
 /** Resource cost beyond mana (health sacrifice, soul shards, etc.) */
 export interface AbilityResourceCost {
     /** Type of resource */
-    type: 'health' | 'shards';
+    type: 'health' | 'shards' | 'health_per_turn';
     /** Percentage of current/max resource */
     percent?: number;
     /** Flat amount */
@@ -153,6 +153,24 @@ export interface AbilityResourceGain {
     percent?: number;
     /** Flat amount */
     flat?: number;
+}
+
+/**
+ * Class-specific resource (e.g., Blood Points, Gust Points).
+ * Used for UI display of non-standard resources.
+ * @interface
+ */
+export interface ClassResource {
+    /** Display name of the resource (e.g., "Blood Points") */
+    name: string;
+    /** Current amount of the resource */
+    current: number;
+    /** Maximum amount of the resource */
+    max: number;
+    /** Color for UI display (CSS color string) */
+    color: string;
+    /** Optional icon identifier */
+    icon?: string;
 }
 
 /**
@@ -234,6 +252,10 @@ export interface Ability {
     consumesShards?: boolean;
     /** Bonus damage per shard consumed */
     damagePerShard?: number;
+    /** Whether this ability consumes Blood Points (Blood Assassin) */
+    consumesBloodPoints?: boolean;
+    /** Whether this ability consumes Gust Points (Zephyr) */
+    consumesGustPoints?: boolean;
     /** Whether this is a full restore (health, mana, cooldowns) */
     fullRestore?: boolean;
     /** Whether this grants invulnerability */
@@ -257,39 +279,6 @@ export interface OnHitResult {
     value?: number;
     /** Duration in turns (for DOT/debuff effects) */
     duration?: number;
-}
-
-/**
- * Serialized player data for save/load functionality.
- * @interface
- */
-export interface PlayerJSON {
-    /** Unique player ID */
-    id: string;
-    /** Player name */
-    name: string;
-    /** Player class */
-    playerClass: PlayerClass;
-    /** Current level */
-    level: number;
-    /** Total experience points */
-    experience: number;
-    /** Current gold */
-    gold: number;
-    /** Current stats */
-    stats: PlayerStats;
-    /** Equipment item IDs */
-    equipment: {
-        weapon: string | null;
-        armor: string | null;
-        accessory: string | null;
-    };
-    /** Inventory item IDs */
-    inventory: string[];
-    /** Current ability states */
-    abilities: Ability[];
-    /** Active buffs */
-    activeBuffs: ActiveBuff[];
 }
 
 /**
@@ -334,6 +323,14 @@ const CLASS_BASE_ABILITY_SCORES: Record<PlayerClass, AbilityScores> = {
         Charisma: 14,      // +2 modifier - Charismatic wind dancers
         Luck: 12           // +1 modifier - Winds of fortune
     }
+};
+
+/** The ability score each class attacks with. */
+export const CLASS_ATTACK_STAT: Record<PlayerClass, keyof AbilityScores> = {
+    [PlayerClass.FIGHTER]: 'Strength',
+    [PlayerClass.WARLOCK]: 'Intelligence',
+    [PlayerClass.BLOOD_ASSASSIN]: 'Dexterity',
+    [PlayerClass.ZEPHYR]: 'Dexterity'
 };
 
 /**
@@ -429,6 +426,46 @@ export abstract class Player {
 
     /** Collected relics (permanent bonuses) */
     public relics: Relic[] = [];
+    
+    // =========================================================================
+    // CACHING
+    // =========================================================================
+    
+    /** Cached abilities (invalidated when equipment/relics change) */
+    private _cachedAbilities: Ability[] | null = null;
+    
+    /** Cached ability map for O(1) lookup by ID */
+    private _abilityMap: Map<string, Ability> | null = null;
+    
+    /** Cached stat bonuses from equipment/buffs/relics */
+    private _cachedBonuses: Map<keyof StatBonus, number> | null = null;
+    
+    /**
+     * Invalidate ability cache.
+     * Call this when equipment or relics change.
+     */
+    protected invalidateAbilityCache(): void {
+        this._cachedAbilities = null;
+        this._abilityMap = null;
+    }
+    
+    /**
+     * Invalidate bonus cache.
+     * Call this when equipment, buffs, or relics change.
+     */
+    protected invalidateBonusCache(): void {
+        this._cachedBonuses = null;
+    }
+    
+    /**
+     * Invalidate all caches.
+     * Convenience method for when multiple things change.
+     */
+    protected invalidateAllCaches(): void {
+        this._cachedAbilities = null;
+        this._abilityMap = null;
+        this._cachedBonuses = null;
+    }
 
     /**
      * Creates a new player with the specified name and class.
@@ -498,63 +535,60 @@ export abstract class Player {
     // =========================================================================
 
     /**
-     * Gets the total bonus from all equipment for a specific stat.
+     * Gets the total bonus for a stat from all sources (equipment, buffs, relics).
+     * Uses caching to avoid repeated iteration through arrays.
      * 
      * @param stat - The stat to get bonuses for
-     * @returns Total bonus value from all equipped items
+     * @returns Total bonus value from all sources
      * @private
      */
-    private getEquipmentBonus(stat: keyof StatBonus): number {
+    private getTotalBonus(stat: keyof StatBonus): number {
+        // Check cache first
+        if (this._cachedBonuses !== null) {
+            const cached = this._cachedBonuses.get(stat);
+            if (cached !== undefined) {
+                return cached;
+            }
+        }
+        
+        // Calculate and cache
         let bonus = 0;
+        
+        // Equipment bonuses
         const slots: (Item | null)[] = [
             this.equipment.weapon,
             this.equipment.armor,
             this.equipment.accessory
         ];
-
         for (const item of slots) {
             if (item?.bonuses?.[stat]) {
                 bonus += item.bonuses[stat]!;
             }
         }
-
-        return bonus;
-    }
-
-    /**
-     * Gets the total bonus from active buffs for a specific stat.
-     * 
-     * @param stat - The stat to get bonuses for
-     * @returns Total bonus value from all active buffs
-     * @private
-     */
-    private getBuffBonus(stat: keyof StatBonus): number {
-        let bonus = 0;
+        
+        // Buff bonuses
         for (const buff of this.activeBuffs) {
             if (buff.bonuses[stat]) {
                 bonus += buff.bonuses[stat]!;
             }
         }
-        return bonus;
-    }
-
-    /**
-     * Gets the total bonus from relics for a specific stat.
-     * 
-     * @param stat - The stat to get bonuses for
-     * @returns Total bonus value from all relics with stat bonuses
-     * @private
-     */
-    private getRelicBonus(stat: keyof StatBonus): number {
-        let bonus = 0;
+        
+        // Relic bonuses
         for (const relic of this.relics) {
             if (relic.type === RelicType.STAT_BOOST && relic.statBonus?.[stat]) {
                 bonus += relic.statBonus[stat]!;
             }
         }
+        
+        // Cache the result
+        if (this._cachedBonuses === null) {
+            this._cachedBonuses = new Map();
+        }
+        this._cachedBonuses.set(stat, bonus);
+        
         return bonus;
     }
-
+    
     /**
      * Gets the attack bonus (modifier added to weapon damage roll).
      * Does NOT include weapon dice - those are rolled separately in combat.
@@ -564,21 +598,19 @@ export abstract class Player {
      * @returns Attack bonus to add to weapon damage
      */
     getAttackBonus(): number {
-        // Base attack from Strength modifier
-        const strMod = this.getModifier('Strength');
         const classBonus = this.playerClass === PlayerClass.FIGHTER ? 2 : 0;
-        let bonus = strMod + classBonus;
+        return this.getModifier(CLASS_ATTACK_STAT[this.playerClass]) + classBonus + this.getTotalBonus('attack');
+    }
 
-        // Add equipment bonuses (from items' attack stat, NOT weapon dice)
-        bonus += this.getEquipmentBonus('attack');
+    /** Bonus added to a weapon attack's d20 roll. */
+    getWeaponHitBonus(): number {
+        return this.getModifier(CLASS_ATTACK_STAT[this.playerClass]) + 2 + Math.floor(this.level / 4)
+            + Math.floor(this.getTotalBonus('attack') / 3);
+    }
 
-        // Add buff bonuses
-        bonus += this.getBuffBonus('attack');
-
-        // Add relic bonuses
-        bonus += this.getRelicBonus('attack');
-
-        return bonus;
+    /** Flat bonus added to spell damage. Attack bonuses on gear help casters too. */
+    getSpellDamageBonus(): number {
+        return this.getModifier('Intelligence') + this.getTotalBonus('spellPower') + this.getTotalBonus('attack');
     }
 
     /**
@@ -615,18 +647,8 @@ export abstract class Player {
         // Proficiency bonus scales with level (similar to D&D)
         const proficiencyBonus = Math.floor(this.level / 2) + 1;
         
-        let bonus = intMod + proficiencyBonus;
-
-        // Add equipment bonuses (spellPower affects spell attack)
-        bonus += this.getEquipmentBonus('spellPower');
-
-        // Add buff bonuses
-        bonus += this.getBuffBonus('spellPower');
-
-        // Add relic bonuses
-        bonus += this.getRelicBonus('spellPower');
-
-        return bonus;
+        // Use cached total bonus from all sources
+        return intMod + proficiencyBonus + this.getTotalBonus('spellPower') + Math.floor(this.getTotalBonus('attack') / 3);
     }
 
     /**
@@ -652,7 +674,7 @@ export abstract class Player {
      * @returns Physical save DC
      */
     getPhysicalSaveDC(): number {
-        const strMod = this.getModifier('Strength');
+        const strMod = this.getModifier(CLASS_ATTACK_STAT[this.playerClass]);
         const proficiencyBonus = Math.floor(this.level / 2) + 1;
         return 8 + strMod + proficiencyBonus;
     }
@@ -684,14 +706,8 @@ export abstract class Player {
             defense = 10 + dexMod;
         }
 
-        // Add defense bonuses from equipment (the +1/+2/+3 bonuses)
-        defense += this.getEquipmentBonus('defense');
-
-        // Add buff bonuses
-        defense += this.getBuffBonus('defense');
-
-        // Add relic bonuses
-        defense += this.getRelicBonus('defense');
+        // Use cached total bonus from all sources
+        defense += this.getTotalBonus('defense');
 
         return Math.max(0, defense);
     }
@@ -737,10 +753,8 @@ export abstract class Player {
         // CON contributes at a reduced rate for smoother scaling
         const conBonus = Math.floor(conMod * this.level * 0.5);
         
-        return baseHp + (hpPerLevel * this.level) + conBonus
-            + this.getEquipmentBonus('maxHealth')
-            + this.getBuffBonus('maxHealth')
-            + this.getRelicBonus('maxHealth');
+        // Use cached total bonus from all sources
+        return baseHp + (hpPerLevel * this.level) + conBonus + this.getTotalBonus('maxHealth');
     }
 
     /**
@@ -784,10 +798,18 @@ export abstract class Player {
         // INT contributes at a reduced rate for smoother scaling
         const intBonus = Math.floor(intMod * this.level * 0.5);
         
-        return baseMp + (mpPerLevel * this.level) + intBonus
-            + this.getEquipmentBonus('maxMana')
-            + this.getBuffBonus('maxMana')
-            + this.getRelicBonus('maxMana');
+        // Use cached total bonus from all sources
+        return baseMp + (mpPerLevel * this.level) + intBonus + this.getTotalBonus('maxMana');
+    }
+
+    /**
+     * Gets class-specific resource information for UI display.
+     * Override in subclasses that have special resources (Blood Points, Gust Points, etc.)
+     * 
+     * @returns ClassResource object or null if class has no special resource
+     */
+    getClassResource(): ClassResource | null {
+        return null; // Base classes (Fighter, Warlock) have no special resource
     }
 
     /**
@@ -800,10 +822,8 @@ export abstract class Player {
         const dexMod = this.getModifier('Dexterity');
         const base = 10 + dexMod;
         
-        return base
-            + this.getEquipmentBonus('speed')
-            + this.getBuffBonus('speed')
-            + this.getRelicBonus('speed');
+        // Use cached total bonus from all sources
+        return base + this.getTotalBonus('speed') + this.getCombatModifierValue(CombatModifierType.INITIATIVE_BONUS);
     }
 
     /**
@@ -816,10 +836,8 @@ export abstract class Player {
         const lckMod = this.getModifier('Luck');
         const base = 5 + (lckMod * 2); // 5% base, +2% per luck mod
         
-        return Math.max(0, base
-            + this.getEquipmentBonus('critChance')
-            + this.getBuffBonus('critChance')
-            + this.getRelicBonus('critChance'));
+        // Use cached total bonus from all sources
+        return Math.max(0, base + this.getTotalBonus('critChance') + this.getCombatModifierValue(CombatModifierType.CRIT_CHANCE));
     }
 
     /**
@@ -832,10 +850,8 @@ export abstract class Player {
         const lckMod = this.getModifier('Luck');
         const base = 1.5 + (lckMod * 0.1); // 1.5x base, +0.1x per luck mod
         
-        return base
-            + (this.getEquipmentBonus('critMultiplier') ?? 0)
-            + (this.getBuffBonus('critMultiplier') ?? 0)
-            + (this.getRelicBonus('critMultiplier') ?? 0);
+        // Use cached total bonus from all sources
+        return base + this.getTotalBonus('critMultiplier') + this.getCombatModifierValue(CombatModifierType.CRIT_DAMAGE) / 100;
     }
 
     /**
@@ -857,10 +873,16 @@ export abstract class Player {
     /**
      * Gets all available abilities (class abilities + equipment + relic granted abilities).
      * Equipment and relic abilities are merged with class abilities.
+     * Uses caching for efficiency - invalidated when equipment/relics change.
      * 
      * @returns Array of all available abilities
      */
     getAllAbilities(): Ability[] {
+        // Return cached abilities if available
+        if (this._cachedAbilities !== null) {
+            return this._cachedAbilities;
+        }
+        
         const abilities: Ability[] = [...this.abilities];
 
         // Add abilities from equipment
@@ -875,11 +897,8 @@ export abstract class Player {
                 // Check if we already have this ability tracked
                 const existingIndex = abilities.findIndex(a => a.id === item.grantedAbility!.id);
                 if (existingIndex === -1) {
-                    abilities.push({
-                        ...item.grantedAbility,
-                        currentCooldown: 0,
-                        source: item.name
-                    });
+                    // same object, not a copy: this is the cooldown that ticks and gets saved
+                    abilities.push(Object.assign(item.grantedAbility, { source: item.name }));
                 }
             }
         }
@@ -889,16 +908,33 @@ export abstract class Player {
             if (relic.type === RelicType.ABILITY && relic.grantedAbility) {
                 const existingIndex = abilities.findIndex(a => a.id === relic.grantedAbility!.id);
                 if (existingIndex === -1) {
-                    abilities.push({
-                        ...relic.grantedAbility,
-                        currentCooldown: 0,
-                        source: relic.name
-                    });
+                    // same object, not a copy: this is the cooldown that ticks and gets saved
+                    abilities.push(Object.assign(relic.grantedAbility, { source: relic.name }));
                 }
             }
         }
 
+        // Cache the result
+        this._cachedAbilities = abilities;
         return abilities;
+    }
+    
+    /**
+     * Gets an ability by ID using O(1) lookup.
+     * Uses a cached Map for efficient repeated lookups.
+     * 
+     * @param abilityId - The ID of the ability to find
+     * @returns The ability if found, undefined otherwise
+     */
+    getAbilityById(abilityId: string): Ability | undefined {
+        // Build map if not cached
+        if (this._abilityMap === null) {
+            this._abilityMap = new Map();
+            for (const ability of this.getAllAbilities()) {
+                this._abilityMap.set(ability.id, ability);
+            }
+        }
+        return this._abilityMap.get(abilityId);
     }
 
     // =========================================================================
@@ -913,6 +949,9 @@ export abstract class Player {
      */
     addRelic(relic: Relic): void {
         this.relics.push(relic);
+        
+        // Invalidate all caches since relics can grant abilities and stat bonuses
+        this.invalidateAllCaches();
 
         // Apply immediate stat bonuses (health/mana increases)
         if (relic.type === RelicType.STAT_BOOST && relic.statBonus) {
@@ -955,14 +994,11 @@ export abstract class Player {
             .map(r => r.combatModifier!);
     }
 
-    /**
-     * Checks if the player has a specific passive effect.
-     * 
-     * @param effectType - The type of passive effect to check for
-     * @returns The passive effect if found, undefined otherwise
-     */
-    hasPassiveEffect(effectType: PassiveEffectType): PassiveEffect | undefined {
-        return this.getPassiveEffects().find(e => e.type === effectType);
+    /** Total of one kind of combat modifier, optionally only those aimed at `targetType`. */
+    getCombatModifierValue(type: CombatModifierType, targetType?: string): number {
+        return this.getCombatModifiers()
+            .filter(m => m.type === type && m.targetType === targetType)
+            .reduce((sum, m) => sum + m.value, 0);
     }
 
     /**
@@ -1011,7 +1047,7 @@ export abstract class Player {
      * @returns Array of relic base IDs (without instance suffix)
      */
     getOwnedRelicBaseIds(): string[] {
-        return this.relics.map(r => r.id.split('-')[0] + '_' + r.id.split('_').slice(1).join('_').split('-')[0]);
+        return this.relics.map(r => r.id.split('-')[0]);
     }
 
     // =========================================================================
@@ -1161,6 +1197,9 @@ export abstract class Player {
         }
 
         this.activeBuffs.push({ name, bonuses, remainingTurns: duration });
+        
+        // Invalidate bonus cache since buffs changed
+        this.invalidateBonusCache();
     }
 
     /**
@@ -1168,11 +1207,19 @@ export abstract class Player {
      * Called at end of turn.
      */
     tickBuffs(): void {
+        const initialCount = this.activeBuffs.length;
+        
         for (let i = this.activeBuffs.length - 1; i >= 0; i--) {
             this.activeBuffs[i].remainingTurns--;
             if (this.activeBuffs[i].remainingTurns <= 0) {
                 this.activeBuffs.splice(i, 1);
             }
+        }
+        
+        // Invalidate bonus cache if any buffs expired
+        if (this.activeBuffs.length < initialCount) {
+            this.invalidateBonusCache();
+            this.clampVitals();
         }
     }
 
@@ -1317,6 +1364,10 @@ export abstract class Player {
                 break;
         }
 
+        // Invalidate all caches since equipment changed
+        this.invalidateAllCaches();
+        this.clampVitals();
+
         // Remove from inventory if present
         const index = this.inventory.findIndex(i => i.id === item.id);
         if (index !== -1) {
@@ -1354,6 +1405,10 @@ export abstract class Player {
                 this.equipment.accessory = null;
                 break;
         }
+
+        // Invalidate all caches since equipment changed
+        this.invalidateAllCaches();
+        this.clampVitals();
 
         if (item) {
             this.inventory.push(item);
@@ -1438,87 +1493,13 @@ export abstract class Player {
     // =========================================================================
 
     /**
-     * Performs a basic attack.
-     * Rolls weapon dice + attack bonus, with crit chance.
-     * Uses seeded RNG for dice rolls and crit determination.
-     * 
-     * @returns Object with damage, crit status, and on-hit effects
-     */
-    basicAttack(): { damage: number; isCrit: boolean; onHitEffects: OnHitResult[] } {
-        const attackBonus = this.getAttackBonus();
-        const critChance = this.getCritChance();
-        const critMultiplier = this.getCritMultiplier();
-
-        // Roll weapon dice or 1d4 for unarmed
-        const weaponDice = this.equipment.weapon?.damage?.dice ?? '1d4';
-        const weaponDamage = rollDice(weaponDice);
-        
-        // Base damage = weapon roll + attack bonus
-        let damage = weaponDamage + attackBonus;
-
-        // Check for crit
-        const isCrit = isRNGInitialized()
-            ? getRNG().percentChance(critChance)
-            : Math.random() * 100 < critChance;
-        
-        if (isCrit) {
-            damage = Math.floor(damage * critMultiplier);
-        }
-
-        const onHitEffects = this.processOnHitEffects();
-
-        return { damage: Math.max(1, damage), isCrit, onHitEffects };
-    }
-
-    /**
-     * Uses an ability by ID.
-     * Checks mana cost and cooldown.
-     * 
-     * @param abilityId - ID of ability to use
-     * @returns The ability if used, null if unavailable
-     */
-    useAbility(abilityId: string): Ability | null {
-        // Check class abilities first
-        let ability = this.abilities.find(a => a.id === abilityId);
-
-        // Check equipment abilities if not found
-        if (!ability) {
-            const allAbilities = this.getAllAbilities();
-            ability = allAbilities.find(a => a.id === abilityId);
-        }
-
-        if (!ability) return null;
-        if (ability.currentCooldown > 0) return null;
-        if (!this.useMana(ability.manaCost)) return null;
-
-        ability.currentCooldown = ability.cooldown;
-        return ability;
-    }
-
-    /**
      * Reduces all ability cooldowns by 1.
      * Called at start of player's turn.
      * Ticks both class abilities and item-granted abilities.
      */
     tickCooldowns(): void {
-        // Tick class abilities
-        for (const ability of this.abilities) {
-            if (ability.currentCooldown > 0) {
-                ability.currentCooldown--;
-            }
-        }
-
-        // Tick item-granted abilities from equipment
-        const equippedItems: (Item | null)[] = [
-            this.equipment.weapon,
-            this.equipment.armor,
-            this.equipment.accessory
-        ];
-
-        for (const item of equippedItems) {
-            if (item?.grantedAbility && item.grantedAbility.currentCooldown > 0) {
-                item.grantedAbility.currentCooldown--;
-            }
+        for (const ability of this.getAllAbilities()) {
+            if (ability.currentCooldown > 0) ability.currentCooldown--;
         }
     }
 
@@ -1540,44 +1521,37 @@ export abstract class Player {
      * Also resets all cooldowns and clears buffs.
      */
     rest(): void {
+        // Buffs go first: a curse on max health must not cap the recovery.
+        this.activeBuffs = [];
+        this.invalidateBonusCache();
+
         this.stats.health = this.getMaxHealth();
         this.stats.mana = this.getMaxMana();
-
-        // Reset all cooldowns
-        for (const ability of this.abilities) {
+        for (const ability of this.getAllAbilities()) {
             ability.currentCooldown = 0;
         }
-
-        // Clear all buffs (they don't persist through rest)
-        this.activeBuffs = [];
     }
 
     // =========================================================================
     // SERIALIZATION
     // =========================================================================
 
-    /**
-     * Serializes the player to a JSON-compatible object.
-     * 
-     * @returns PlayerJSON object for save/load
-     */
-    toJSON(): PlayerJSON {
-        return {
-            id: this.id,
-            name: this.name,
-            playerClass: this.playerClass,
-            level: this.level,
-            experience: this.experience,
-            gold: this.gold,
-            stats: { ...this.stats },
-            equipment: {
-                weapon: this.equipment.weapon?.id ?? null,
-                armor: this.equipment.armor?.id ?? null,
-                accessory: this.equipment.accessory?.id ?? null
-            },
-            inventory: this.inventory.map(item => item.id),
-            abilities: this.abilities.map(a => ({ ...a })),
-            activeBuffs: this.activeBuffs.map(b => ({ ...b }))
-        };
+    /** Everything except the caches, so a save round-trips through Object.assign. */
+    toJSON(): object {
+        const { _cachedAbilities, _abilityMap, _cachedBonuses, ...state } = this as unknown as Record<string, unknown>;
+        return state;
+    }
+
+    /** Restores the state written by toJSON. */
+    restore(state: object): this {
+        Object.assign(this, state);
+        this.invalidateAllCaches();
+        return this;
+    }
+
+    /** Losing a max-health or max-mana bonus must not leave current values above the new max. */
+    private clampVitals(): void {
+        this.stats.health = Math.min(this.stats.health, this.getMaxHealth());
+        this.stats.mana = Math.min(this.stats.mana, this.getMaxMana());
     }
 }
