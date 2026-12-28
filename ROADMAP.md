@@ -11,6 +11,13 @@
 
 ## Version history
 
+### Unreleased
+- Title screen: a gatehouse at night, with gates that open and a walk inside when a run starts
+- New pack: trays by kind, stacks, sorting, item drawings, and a comparison with what you are using
+- 3D rooms for every room type and region, with a plain option in settings
+- Map regions, drawings, torchlight and a walking token
+- Combat screen: stone-framed portraits, lunges, slashes and camera jolts
+
 ### v3.0
 - New interface: full clickable map, enemy intents, damage numbers, phone layout, keyboard controls
 - Difficulty levels, daily dungeon, seeds, achievements, run history, sound, settings, offline play

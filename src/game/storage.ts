@@ -25,6 +25,9 @@ export interface Settings {
     sound: number;
     /** Multiplies the pause between enemy turns: 1 is normal, 0.4 fast */
     pace: number;
+    /** Draw the 3D rooms */
+    scenery: boolean;
+    packSort: 'best' | 'newest' | 'name';
 }
 
 export interface Profile {
@@ -35,7 +38,7 @@ export interface Profile {
     seenGuide: boolean;
 }
 
-const EMPTY_PROFILE: Profile = { history: [], achievements: [], settings: { sound: 0.5, pace: 1 }, seenGuide: false };
+const EMPTY_PROFILE: Profile = { history: [], achievements: [], settings: { sound: 0.5, pace: 1, scenery: true, packSort: 'best' }, seenGuide: false };
 
 // Storage can be missing (tests) or refuse writes (private browsing, full quota).
 function read(key: string): unknown {

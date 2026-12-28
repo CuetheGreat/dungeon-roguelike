@@ -1,9 +1,12 @@
-import { ReactNode, useEffect, useId, useRef } from 'react';
+import { ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { CircleDot, X } from 'lucide-react';
 import type { CombatEngine, StatusEffect } from '../game/combatEngine';
 import { EFFECTS } from '../game/combatEngine';
 import { Item } from '../entities/item';
-import { EFFECT_ICONS, RARITIES, itemIcon, itemLines } from './labels';
+import { useGame } from './game';
+import { artOf, tintOf } from './itemArt';
+import { EFFECT_ICONS, RARITIES, itemLines } from './labels';
+import type { PackSort } from './packSort';
 
 export function Meter({ label, value, max, tone }: { label: string; value: number; max: number; tone: string }) {
     return (
@@ -44,6 +47,11 @@ export function Floats({ engine, targetId }: { engine: CombatEngine; targetId: s
     const events = engine.events.filter(e => e.targetId === targetId).slice(-5);
     return (
         <div className="floats" aria-hidden>
+            {events.filter(e => e.kind === 'damage' || e.kind === 'crit').map(e => (
+                <svg key={`cut${e.seq}`} className="cut" data-kind={e.kind} viewBox="0 0 100 100" preserveAspectRatio="none" style={{ '--turn': `${(e.seq * 67) % 90 - 45}deg` } as React.CSSProperties}>
+                    <path d="M2 52C30 44 70 44 98 48 70 50 30 53 2 52Z" />
+                </svg>
+            ))}
             {events.map(e => <span key={e.seq} data-kind={e.kind} style={{ '--lane': e.seq % 4 } as React.CSSProperties}>{e.text}</span>)}
         </div>
     );
@@ -65,7 +73,8 @@ export function useHitShake(engine: CombatEngine | null, targetId: string) {
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
     const ref = useRef<HTMLDialogElement>(null);
     const heading = useId();
-    useEffect(() => {
+    // Before children's effects run, so they can measure and scroll what they show.
+    useLayoutEffect(() => {
         const dialog = ref.current!;
         dialog.showModal();
         return () => dialog.close();
@@ -84,13 +93,33 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
     );
 }
 
-export function ItemRow({ item, worn, children }: { item: Item; worn?: Item | null; children?: ReactNode }) {
-    const Icon = itemIcon(item);
+export function ItemArt({ item }: { item: Item }) {
+    return (
+        <svg className="item-art" viewBox="-17 -17 34 34" data-lean={item.type === 'weapon' || undefined} style={{ '--tint': tintOf(item) } as React.CSSProperties} aria-hidden>
+            {artOf(item).map(([paint, d]) => <path key={d} className={paint} d={d} fillRule="evenodd" />)}
+        </svg>
+    );
+}
+
+export function PackSorter() {
+    const game = useGame();
+    const { packSort } = game.profile.settings;
+    const group = useId(); // the merchant's sorter can be on the page behind the pack's
+    return (
+        <fieldset className="segments small" aria-label="Sort by">
+            {([['best', 'Best'], ['newest', 'Newest'], ['name', 'Name']] as [PackSort, string][]).map(([value, name]) => (
+                <label key={value}><input type="radio" name={group} checked={packSort === value} onChange={() => game.updateSettings({ packSort: value })} />{name}</label>
+            ))}
+        </fieldset>
+    );
+}
+
+export function ItemRow({ item, worn, count = 1, children }: { item: Item; worn?: Item | null; count?: number; children?: ReactNode }) {
     return (
         <li className="item" data-rarity={item.rarity}>
-            <Icon aria-hidden />
+            <ItemArt item={item} />
             <div>
-                <h4>{item.name} <small>{RARITIES[item.rarity]}</small></h4>
+                <h4>{item.name} {count > 1 && `×${count} `}<small>{RARITIES[item.rarity]}</small></h4>
                 <p>{itemLines(item).join('. ') || item.description}</p>
                 {worn && <p className="worn">You are using {worn.name}: {itemLines(worn).join('. ')}</p>}
             </div>

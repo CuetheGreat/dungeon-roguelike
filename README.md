@@ -8,8 +8,11 @@ A turn-based dungeon crawl in the browser: twenty floors down, one life, and a m
 
 - **Four classes**: Fighter, Warlock, Blood Assassin and Zephyr, each with its own abilities and resource
 - **A full map** of branching rooms: fights, elites, treasure, campfires, merchants, encounters and puzzles
+- **A 3D way in**: iron gates that unbar and swing open when you start
+- **3D rooms**, one set for each kind of room and each depth, drawn like an ink engraving. Chests open, traps spring and gates lift as you play. Settings has a plain version for slower machines
 - **Enemies that show their next move**, with the damage it will do
 - **Gear, potions and relics**, with a choice of three relics every third level and after every elite
+- **A sorted pack** that groups and stacks what you carry and shows what each piece of gear would change
 - **Three difficulties**, seeds you can share, and a daily dungeon that is the same for everyone
 - **Saves** after every room, plus run history and 14 achievements, all kept in your browser
 - **Keyboard, mouse and touch** controls, and offline play from your second visit
@@ -49,7 +52,8 @@ src/
 ├── integration/   # Dungeon generator
 ├── events/        # Encounters
 ├── puzzles/
-├── ui/            # React components, map, sound
+├── ui/            # React components, map, sound. room3d.ts draws the rooms with three.js
+├── assets/rooms/  # Stone and wood textures
 ├── App.tsx
 └── styles.css
 tests/
@@ -79,5 +83,7 @@ Please make sure to update tests as appropriate.
 
 ## Acknowledgments
 
+- Room textures from [Poly Haven](https://polyhaven.com/), CC0
+- 3D rendering by [three.js](https://threejs.org/)
 - Monster data provided currently by the [D&D 5e API](https://www.dnd5eapi.co/)
 - Inspired by classic roguelikes and dungeon crawlers.

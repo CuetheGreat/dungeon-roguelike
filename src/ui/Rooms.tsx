@@ -4,9 +4,10 @@ import { InteractableType } from '../dungeon/Interactable';
 import type { Item } from '../entities/item';
 import { getSellPrice } from '../entities/itemDatabase';
 import { TRAIN_HEAL } from '../game/gameStore';
-import { ItemRow } from './bits';
+import { ItemRow, PackSorter } from './bits';
 import { useGame } from './game';
 import { ROOMS } from './labels';
+import { sortPack } from './packSort';
 
 const wornIn = (item: Item, equipment: Record<string, Item | null>) => equipment[item.slot] ?? null;
 
@@ -30,15 +31,20 @@ function Shop() {
                 </ul>
             </section>
             <section>
-                <h3>Your pack</h3>
+                <div className="heading"><h3>Your pack</h3>{player.inventory.length > 1 && <PackSorter />}</div>
                 {player.inventory.length === 0 && <p>Nothing to sell. What you find on the way down goes here.</p>}
-                <ul className="items">
-                    {player.inventory.map(item => (
-                        <ItemRow key={item.id} item={item}>
-                            <button type="button" onClick={() => game.sell(item.id)} aria-label={`Sell ${item.name} for ${getSellPrice(item)} gold`}>Sell for {getSellPrice(item)}</button>
-                        </ItemRow>
-                    ))}
-                </ul>
+                {sortPack(player.inventory, game.profile.settings.packSort).map(({ name, stacks }) => (
+                    <div key={name}>
+                        <h4 className="tray-name">{name}</h4>
+                        <ul className="items">
+                            {stacks.map(({ key, item, count }) => (
+                                <ItemRow key={key} item={item} count={count}>
+                                    <button type="button" onClick={() => game.sell(item.id)} aria-label={`Sell ${item.name} for ${getSellPrice(item)} gold`}>Sell for {getSellPrice(item)}</button>
+                                </ItemRow>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
             </section>
         </div>
     );

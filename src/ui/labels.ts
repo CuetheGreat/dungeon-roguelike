@@ -1,10 +1,10 @@
 import {
-    Biohazard, Bird, Bug, Cog, Crown, DoorOpen, Droplet, Eye, Flame, FlaskConical, Gem, Ghost, Hexagon, LucideIcon,
-    Mountain, PawPrint, Puzzle, Shield, Shirt, ShoppingBag, Skull, Snowflake, Sparkles, Star, Sun, Sword, Swords, TreePine, User, Wind, Zap
+    Biohazard, Bird, Bug, Cog, Crown, DoorOpen, Droplet, Eye, Flame, Gem, Ghost, LucideIcon,
+    Mountain, PawPrint, Puzzle, Shield, ShoppingBag, Skull, Snowflake, Sparkles, Star, Sun, Sword, Swords, TreePine, User, Wind, Zap
 } from 'lucide-react';
 import { RoomType } from '../dungeon/room';
 import { EnemyType } from '../entities/enemy';
-import { Item, ItemRarity, ItemType, StatBonus } from '../entities/item';
+import { Item, ItemRarity, StatBonus } from '../entities/item';
 import { PlayerClass } from '../entities/player';
 import { EFFECTS, StatusEffectType } from '../game/combatEngine';
 
@@ -20,6 +20,16 @@ export const ROOMS: Record<RoomType, { name: string; hint: string; icon: LucideI
     event: { name: 'Strange encounter', hint: 'A gift or a curse', icon: Sparkles, sides: 5 },
     puzzle: { name: 'Puzzle', hint: 'Answer for experience and gold', icon: Puzzle, sides: 6 },
 };
+
+/** The regions of the dungeon, top to bottom. */
+export const REGIONS = [
+    { from: 1, name: 'The cellars' },
+    { from: 6, name: 'The catacombs' },
+    { from: 11, name: 'The crystal deep' },
+    { from: 16, name: 'The furnace' },
+];
+
+export const regionOf = (floor: number) => REGIONS.findLast(r => floor >= r.from)!;
 
 export const CLASSES: Record<PlayerClass, { name: string; icon: LucideIcon; pitch: string; trait: string }> = {
     fighter: {
@@ -54,16 +64,6 @@ export const EFFECT_ICONS: Partial<Record<StatusEffectType, LucideIcon>> = {
 };
 
 export const effectName = (type: string) => EFFECTS[type as StatusEffectType]?.name.toLowerCase() ?? type;
-
-export function itemIcon(item: Item): LucideIcon {
-    switch (item.type) {
-        case ItemType.WEAPON: return Sword;
-        case ItemType.ARMOR: return Shirt;
-        case ItemType.CONSUMABLE: return FlaskConical;
-        case ItemType.ACCESSORY: return Hexagon;
-        default: return Gem;
-    }
-}
 
 export const RARITIES: Record<ItemRarity, string> = {
     common: 'Common', uncommon: 'Uncommon', rare: 'Rare', very_rare: 'Very rare', legendary: 'Legendary',

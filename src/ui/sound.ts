@@ -77,6 +77,17 @@ const CUES: Record<Cue, () => void> = {
     wrong: () => tone(160, 120, 0.18, { type: 'square', peak: 0.07 }),
 };
 
+/** The gate: a bar dropped on stone, hinges groaning, then footsteps going in. */
+export function playGate(): void {
+    noise(2600, 0.12, { delay: 0.1, peak: 0.12 });
+    noise(900, 0.35, { delay: 0.85, peak: 0.45 });
+    tone(140, 55, 0.5, { delay: 0.85, peak: 0.3 });
+    tone(58, 92, 1.6, { delay: 0.95, type: 'sawtooth', peak: 0.09 });
+    tone(310, 190, 1.3, { delay: 1.1, type: 'sawtooth', peak: 0.025 });
+    noise(260, 1.8, { delay: 0.95, peak: 0.25 });
+    for (let i = 0; i < 5; i++) noise(400, 0.1, { delay: 2.1 + i * 0.42, peak: 0.3 - i * 0.03 });
+}
+
 export const playCue = (cue: Cue) => CUES[cue]();
 
 export function playHit(event: CombatEvent, onPlayer: boolean): void {

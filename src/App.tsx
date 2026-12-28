@@ -1,17 +1,19 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { BookOpen, Gem, Map as MapIcon, Settings, Trophy } from 'lucide-react';
+import { BookOpen, Map as MapIcon, Settings, Trophy } from 'lucide-react';
 import { TOTAL_FLOORS } from './game/constants';
 import type { Notice } from './game/gameStore';
 import { Combat } from './ui/Combat';
-import { DialogName, Guide, HeroSheet, Pack, Records, SettingsDialog } from './ui/Dialogs';
+import { DialogName, Guide, HeroSheet, Records, SettingsDialog } from './ui/Dialogs';
+import { Pack } from './ui/Pack';
 import { DungeonMap } from './ui/DungeonMap';
 import { Ending } from './ui/Ending';
 import { Hero, combatActions, keyFor } from './ui/Hero';
 import { RoomScene } from './ui/Rooms';
+import { Scenery, isFighting } from './ui/Scenery';
 import { Title } from './ui/Title';
 import { Dialog } from './ui/bits';
 import { useGame } from './ui/game';
-import { ROOMS } from './ui/labels';
+import { ROOMS, regionOf } from './ui/labels';
 import { playCue, playHit } from './ui/sound';
 
 function Toast({ notice }: { notice: Notice }) {
@@ -40,6 +42,7 @@ export default function App() {
     const { run, combat } = game;
     const [dialog, setDialog] = useState<DialogName | null>(null);
     const [picked, setPicked] = useState<string>();
+    const [drawn, setDrawn] = useState(false);
     const close = () => setDialog(null);
     const playing = !!run && run.phase !== 'dead' && run.phase !== 'won';
 
@@ -101,9 +104,8 @@ export default function App() {
     const [layers, setLayers] = useState<{ run: typeof run; rooms: ReturnType<typeof roomsByFloor> }>();
     if (run && layers?.run !== run) setLayers({ run, rooms: roomsByFloor(run) });
 
-    const RoomIcon = !run || run.phase === 'relic' ? Gem : ROOMS[game.room.type].icon;
     const map = run && layers?.run === run && (
-        <DungeonMap layers={layers.rooms} currentId={run.currentRoomId} exits={game.canMove ? game.exits : []}
+        <DungeonMap layers={layers.rooms} currentId={run.currentRoomId} playerClass={run.player.playerClass} exits={game.canMove ? game.exits : []}
             onPick={id => { close(); void game.move(id); }} />
     );
 
@@ -112,27 +114,23 @@ export default function App() {
             {!run && <Title onOpen={setDialog} />}
             {run && !playing && <Ending />}
             {playing && (
-                <div className="game" data-fighting={!!combat || undefined}>
+                <div className="game" data-scenery={drawn || undefined}>
+                    {game.profile.settings.scenery && <Scenery onReady={setDrawn} />}
                     <aside className="side-map">{dialog !== 'map' && map}</aside>
                     <header className="bar">
-                        <p>Floor {run.floor} <small>of {TOTAL_FLOORS}</small></p>
+                        <p>{regionOf(run.floor).name} <small>Floor {run.floor} of {TOTAL_FLOORS}</small></p>
                         <button type="button" className="icon-button only-narrow" onClick={() => setDialog('map')} aria-label="Map"><MapIcon aria-hidden /></button>
                         <button type="button" className="icon-button" onClick={() => setDialog('guide')} aria-label="How to play"><BookOpen aria-hidden /></button>
                         <button type="button" className="icon-button" onClick={() => setDialog('records')} aria-label="Records"><Trophy aria-hidden /></button>
                         <button type="button" className="icon-button" onClick={() => setDialog('settings')} aria-label="Settings"><Settings aria-hidden /></button>
                     </header>
                     <main className="stage" key={run.currentRoomId}>
-                        {run.phase === 'combat' ? (
+                        {isFighting(game) ? (
                             <><h1>{ROOMS[game.room.type].name}</h1><Combat target={target} onTarget={setPicked} /></>
                         ) : (
                             <div className="scene">
-                                <div className="scene-head">
-                                    <div className="alcove"><RoomIcon aria-hidden /></div>
-                                    <div>
-                                        <h1>{run.phase === 'relic' ? 'Choose a relic' : ROOMS[game.room.type].name}</h1>
-                                        {run.phase !== 'relic' && <p className="lede">{game.room.description}</p>}
-                                    </div>
-                                </div>
+                                <h1>{run.phase === 'relic' ? 'Choose a relic' : ROOMS[game.room.type].name}</h1>
+                                {run.phase !== 'relic' && <p className="lede">{game.room.description}</p>}
                                 <RoomScene />
                             </div>
                         )}
