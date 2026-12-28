@@ -100,8 +100,6 @@ export interface PassiveEffect {
     type: PassiveEffectType;
     /** Value/magnitude of the effect */
     value: number;
-    /** Chance to trigger (0-1, for proc effects) */
-    chance?: number;
 }
 
 /**
@@ -159,142 +157,160 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_shadow_step',
         name: 'Shadow Step Amulet',
-        description: 'An ancient amulet that allows you to step through shadows, teleporting behind enemies.',
+        description: 'Grants Shadow Step, a 200% weapon strike.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.RARE,
         grantedAbility: {
             id: 'shadow_step',
             name: 'Shadow Step',
-            description: 'Teleport behind an enemy, dealing bonus damage on your next attack.',
+            description: 'Step behind an enemy and strike for 200% weapon damage.',
             manaCost: 15,
             cooldown: 4,
             currentCooldown: 0,
-            damage: 20,
-            effect: 'teleport_strike',
+            abilityType: 'physical',
+            targetType: 'enemy',
+            damage: 2,
+            damageCalc: 'multiplier',
             source: 'Shadow Step Amulet'
         }
     },
     {
         id: 'relic_healing_light',
         name: 'Sunstone Pendant',
-        description: 'A warm stone that channels healing light from an ancient sun god.',
+        description: 'Grants Healing Light, which restores 35% of max health.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.UNCOMMON,
         grantedAbility: {
             id: 'healing_light',
             name: 'Healing Light',
-            description: 'Channel divine light to restore health.',
+            description: 'Restore 35% of max health.',
             manaCost: 20,
             cooldown: 3,
             currentCooldown: 0,
+            abilityType: 'status_buff',
+            targetType: 'self',
             healing: 35,
+            healingCalc: 'percent_max_hp',
             source: 'Sunstone Pendant'
         }
     },
     {
         id: 'relic_frost_nova',
         name: 'Frozen Heart Crystal',
-        description: 'A crystal of eternal ice that can unleash a devastating frost nova.',
+        description: 'Grants Frost Nova, which hurts and slows every enemy.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.RARE,
         grantedAbility: {
             id: 'frost_nova',
             name: 'Frost Nova',
-            description: 'Release a burst of frost, damaging and slowing all enemies.',
+            description: '2d8 cold damage to all enemies and slows them for 2 turns (CON save).',
             manaCost: 25,
             cooldown: 5,
             currentCooldown: 0,
-            damage: 30,
-            effect: 'aoe_slow',
+            abilityType: 'spell',
+            targetType: 'all_enemies',
+            spellDamageDice: '2d8',
+            statusEffect: { type: 'slow', duration: 2 },
+            saveType: 'constitution',
             source: 'Frozen Heart Crystal'
         }
     },
     {
         id: 'relic_chain_lightning',
         name: 'Stormcaller\'s Shard',
-        description: 'A fragment of a lightning bolt, crackling with electrical energy.',
+        description: 'Grants Chain Lightning, heavy damage to every enemy.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.LEGENDARY,
         grantedAbility: {
             id: 'chain_lightning',
             name: 'Chain Lightning',
-            description: 'Launch a bolt of lightning that chains between enemies.',
+            description: '3d8 lightning damage to all enemies.',
             manaCost: 30,
             cooldown: 4,
             currentCooldown: 0,
-            damage: 45,
-            effect: 'chain_damage',
+            abilityType: 'spell',
+            targetType: 'all_enemies',
+            spellDamageDice: '3d8',
             source: 'Stormcaller\'s Shard'
         }
     },
     {
         id: 'relic_life_drain',
         name: 'Vampire\'s Fang',
-        description: 'A fang from an ancient vampire lord, granting the power to drain life.',
+        description: 'Grants Life Drain, which heals you for half the damage it deals.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.RARE,
         grantedAbility: {
             id: 'life_drain',
             name: 'Life Drain',
-            description: 'Drain life from an enemy, healing yourself.',
+            description: '2d8 damage, healing you for half of it.',
             manaCost: 18,
             cooldown: 3,
             currentCooldown: 0,
-            damage: 25,
-            healing: 15,
-            effect: 'lifesteal',
+            abilityType: 'spell',
+            targetType: 'enemy',
+            spellDamageDice: '2d8',
+            lifestealPercent: 50,
             source: 'Vampire\'s Fang'
         }
     },
     {
         id: 'relic_berserk',
         name: 'Berserker\'s Totem',
-        description: 'A tribal totem that can invoke a furious battle rage.',
+        description: 'Grants Berserk: health now, 40% more damage for 3 turns.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.UNCOMMON,
         grantedAbility: {
             id: 'berserk',
             name: 'Berserk',
-            description: 'Enter a rage, increasing attack but reducing defense for 3 turns.',
+            description: 'Give up 10% of current health to deal 40% more damage for 3 turns.',
             manaCost: 15,
             cooldown: 6,
             currentCooldown: 0,
-            effect: 'buff_attack_debuff_defense',
+            abilityType: 'status_buff',
+            targetType: 'self',
+            selfBuff: { type: 'strengthen', duration: 3, value: 40 },
+            resourceCost: { type: 'health', percent: 10 },
             source: 'Berserker\'s Totem'
         }
     },
     {
         id: 'relic_stone_skin',
         name: 'Earth Guardian\'s Core',
-        description: 'The core of an earth elemental, granting temporary invulnerability.',
+        description: 'Grants Stone Skin: 60% less damage for 2 turns.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.LEGENDARY,
         grantedAbility: {
             id: 'stone_skin',
             name: 'Stone Skin',
-            description: 'Turn your skin to stone, greatly increasing defense for 2 turns.',
+            description: 'Take 60% less damage for 2 turns.',
             manaCost: 25,
             cooldown: 8,
             currentCooldown: 0,
-            effect: 'buff_defense_major',
+            abilityType: 'status_buff',
+            targetType: 'self',
+            selfBuff: { type: 'fortify', duration: 2, value: 60 },
             source: 'Earth Guardian\'s Core'
         }
     },
     {
         id: 'relic_poison_cloud',
         name: 'Plague Doctor\'s Vial',
-        description: 'A vial of concentrated plague that creates a toxic cloud.',
+        description: 'Grants Poison Cloud, which poisons every enemy.',
         type: RelicType.ABILITY,
         rarity: RelicRarity.UNCOMMON,
         grantedAbility: {
             id: 'poison_cloud',
             name: 'Poison Cloud',
-            description: 'Release a cloud of poison, dealing damage over time to all enemies.',
+            description: '1d6 damage to all enemies and poisons them for 3 turns (CON save).',
             manaCost: 20,
             cooldown: 4,
             currentCooldown: 0,
-            damage: 10,
-            effect: 'aoe_poison',
+            abilityType: 'spell',
+            targetType: 'all_enemies',
+            spellDamageDice: '1d6',
+            statusEffect: { type: 'poison', duration: 3 },
+            saveType: 'constitution',
             source: 'Plague Doctor\'s Vial'
         }
     },
@@ -305,7 +321,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_warriors_heart',
         name: 'Warrior\'s Heart',
-        description: 'The crystallized heart of a legendary warrior, granting immense vitality.',
+        description: '+25 max health.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.RARE,
         statBonus: {
@@ -315,38 +331,37 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_mages_focus',
         name: 'Mage\'s Focus',
-        description: 'A lens that sharpens magical power and expands mana reserves.',
+        description: '+20 max mana.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.RARE,
         statBonus: {
-            mana: 20,
             maxMana: 20
         }
     },
     {
         id: 'relic_iron_will',
         name: 'Iron Will Medallion',
-        description: 'A medallion that hardens your resolve and body.',
+        description: '+2 armor class.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.UNCOMMON,
         statBonus: {
-            defense: 5
+            defense: 2
         }
     },
     {
         id: 'relic_strength_band',
         name: 'Band of Strength',
-        description: 'A simple band that grants supernatural strength.',
+        description: '+3 attack.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.UNCOMMON,
         statBonus: {
-            attack: 5
+            attack: 3
         }
     },
     {
         id: 'relic_swift_boots_essence',
         name: 'Essence of Swiftness',
-        description: 'Ethereal essence that permanently quickens your movements.',
+        description: '+3 speed.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.UNCOMMON,
         statBonus: {
@@ -356,7 +371,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_lucky_coin',
         name: 'Lucky Coin',
-        description: 'An ancient coin that brings fortune in battle.',
+        description: '+5% critical chance.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.COMMON,
         statBonus: {
@@ -366,12 +381,12 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_titans_blessing',
         name: 'Titan\'s Blessing',
-        description: 'A blessing from an ancient titan, enhancing all aspects of combat.',
+        description: '+3 attack, +2 armor class, +15 max health, +2 speed.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.LEGENDARY,
         statBonus: {
             attack: 3,
-            defense: 3,
+            defense: 2,
             maxHealth: 15,
             speed: 2
         }
@@ -379,7 +394,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_assassins_mark',
         name: 'Assassin\'s Mark',
-        description: 'A mark that grants deadly precision.',
+        description: '+10% critical chance and +25% critical damage.',
         type: RelicType.STAT_BOOST,
         rarity: RelicRarity.RARE,
         statBonus: {
@@ -394,7 +409,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_regeneration_ring',
         name: 'Ring of Regeneration',
-        description: 'A ring that slowly knits wounds closed over time.',
+        description: 'Heal 3 health at the start of each of your turns.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.UNCOMMON,
         passiveEffect: {
@@ -405,7 +420,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_mana_spring',
         name: 'Mana Spring Charm',
-        description: 'A charm that draws mana from the air itself.',
+        description: 'Recover 5 mana at the start of each of your turns.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.UNCOMMON,
         passiveEffect: {
@@ -416,43 +431,40 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_mirror_shield',
         name: 'Mirror Shield Fragment',
-        description: 'A fragment of a legendary mirror shield that reflects attacks.',
+        description: 'Attackers take 20% of the damage they deal to you.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.RARE,
         passiveEffect: {
             type: PassiveEffectType.DAMAGE_REFLECT,
-            value: 20,
-            chance: 0.15
+            value: 20
         }
     },
     {
         id: 'relic_shadow_cloak',
         name: 'Shadow Cloak Essence',
-        description: 'Essence of shadow that helps you evade attacks.',
+        description: '10% chance to dodge any attack.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.RARE,
         passiveEffect: {
             type: PassiveEffectType.EVASION,
-            value: 10,
-            chance: 0.10
+            value: 10
         }
     },
     {
         id: 'relic_vampiric_essence',
         name: 'Vampiric Essence',
-        description: 'Dark essence that steals life with each attack.',
+        description: 'Heal for 10% of the damage you deal.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.RARE,
         passiveEffect: {
             type: PassiveEffectType.LIFESTEAL,
-            value: 10,
-            chance: 0.20
+            value: 10
         }
     },
     {
         id: 'relic_gold_magnet',
         name: 'Gold Magnet',
-        description: 'A strange magnet that attracts extra gold.',
+        description: '25% more gold from fights.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.COMMON,
         passiveEffect: {
@@ -463,7 +475,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_wisdom_stone',
         name: 'Stone of Wisdom',
-        description: 'A stone that enhances learning and grants bonus experience.',
+        description: '15% more experience.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.COMMON,
         passiveEffect: {
@@ -474,7 +486,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_thorns_aura',
         name: 'Thorns Aura Crystal',
-        description: 'A crystal that surrounds you with damaging thorns.',
+        description: 'Attackers take 5 damage whenever they hit you.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.UNCOMMON,
         passiveEffect: {
@@ -485,19 +497,18 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_double_strike',
         name: 'Echo Strike Gem',
-        description: 'A gem that sometimes echoes your attacks.',
+        description: '15% chance for a basic attack to strike twice.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.LEGENDARY,
         passiveEffect: {
             type: PassiveEffectType.DOUBLE_STRIKE,
-            value: 1,
-            chance: 0.15
+            value: 15
         }
     },
     {
         id: 'relic_status_ward',
         name: 'Ward of Purity',
-        description: 'A ward that protects against harmful status effects.',
+        description: '30% chance to shrug off any harmful effect.',
         type: RelicType.PASSIVE,
         rarity: RelicRarity.UNCOMMON,
         passiveEffect: {
@@ -512,7 +523,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_undead_slayer',
         name: 'Undead Slayer\'s Badge',
-        description: 'A badge that grants power against the undead.',
+        description: '25% more damage to undead.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.UNCOMMON,
         combatModifier: {
@@ -524,7 +535,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_beast_hunter',
         name: 'Beast Hunter\'s Trophy',
-        description: 'A trophy that grants power against beasts.',
+        description: '25% more damage to beasts.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.UNCOMMON,
         combatModifier: {
@@ -536,30 +547,30 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_dragon_scale',
         name: 'Dragon Scale',
-        description: 'A scale from an ancient dragon, granting fire resistance.',
+        description: 'Burning hurts you half as much.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.RARE,
         combatModifier: {
             type: CombatModifierType.RESISTANCE,
-            value: 30,
+            value: 50,
             targetType: 'fire'
         }
     },
     {
         id: 'relic_armor_piercer',
         name: 'Armor Piercing Rune',
-        description: 'A rune that allows attacks to bypass armor.',
+        description: 'Your weapon ignores 3 points of enemy armor.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.RARE,
         combatModifier: {
             type: CombatModifierType.ARMOR_PIERCE,
-            value: 20
+            value: 3
         }
     },
     {
         id: 'relic_quick_reflexes',
         name: 'Reflex Enhancer',
-        description: 'Enhances reflexes for faster combat initiative.',
+        description: '+5 speed, so you usually act first.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.COMMON,
         combatModifier: {
@@ -570,7 +581,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_brutal_strikes',
         name: 'Brutal Strike Sigil',
-        description: 'A sigil that makes critical hits even more devastating.',
+        description: '+50% critical damage.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.RARE,
         combatModifier: {
@@ -581,7 +592,7 @@ export const RELIC_DATABASE: Relic[] = [
     {
         id: 'relic_precision_lens',
         name: 'Precision Lens',
-        description: 'A magical lens that helps find weak points.',
+        description: '+8% critical chance.',
         type: RelicType.COMBAT_MODIFIER,
         rarity: RelicRarity.UNCOMMON,
         combatModifier: {
@@ -712,25 +723,6 @@ export function generateTrapRelic(trapDC: number, level: number, excludeIds: str
  * @returns A new Relic instance with copied properties
  */
 export function cloneRelic(relic: Relic): Relic {
-    const cloned: Relic = {
-        ...relic,
-        id: `${relic.id}-${crypto.randomUUID().slice(0, 8)}`
-    };
-    
-    // Deep clone nested objects
-    if (relic.grantedAbility) {
-        cloned.grantedAbility = { ...relic.grantedAbility };
-    }
-    if (relic.statBonus) {
-        cloned.statBonus = { ...relic.statBonus };
-    }
-    if (relic.passiveEffect) {
-        cloned.passiveEffect = { ...relic.passiveEffect };
-    }
-    if (relic.combatModifier) {
-        cloned.combatModifier = { ...relic.combatModifier };
-    }
-    
-    return cloned;
+    return { ...structuredClone(relic), id: `${relic.id}-${crypto.randomUUID().slice(0, 8)}` };
 }
 

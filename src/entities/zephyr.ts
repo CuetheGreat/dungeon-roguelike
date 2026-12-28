@@ -12,9 +12,8 @@
  * @module entities/zephyr
  */
 
-import { Item, ItemType, ItemSlot, ItemRarity, DamageType, createItem } from './item';
-import { Player, PlayerClass, PlayerJSON } from './player';
-import { getRNG, isRNGInitialized } from '../game/seed';
+import { ItemType, ItemSlot, ItemRarity, DamageType, createItem } from './item';
+import { Player, PlayerClass } from './player';
 
 /**
  * Zephyr class - wind-themed sorcerer with high mobility and evasive abilities.
@@ -46,20 +45,6 @@ import { getRNG, isRNGInitialized } from '../game/seed';
  * - Passive: +2% dodge per Gust Point
  * 
  * @extends Player
- * 
- * @example
- * ```typescript
- * const zephyr = new Zephyr('Aero');
- * 
- * // Build Gust Points
- * const slash = zephyr.windSlash();
- * 
- * // AoE damage
- * const gale = zephyr.galeForce();
- * 
- * // Ultimate
- * const tempest = zephyr.tempest();
- * ```
  */
 export class Zephyr extends Player {
     /** Current Gust Points (0-4) */
@@ -185,137 +170,6 @@ export class Zephyr extends Player {
     }
 
     /**
-     * Executes Wind Slash - basic wind attack.
-     * Deals 1d8 damage and grants 1 Gust Point.
-     * 
-     * @returns Object with damage dealt and crit status
-     */
-    windSlash(): { damage: number; isCrit: boolean; gustPointGained: boolean } | null {
-        const ability = this.useAbility('wind_slash');
-        if (!ability) return null;
-
-        const intMod = this.getModifier('Intelligence');
-        const baseDamage = 8 + intMod + Math.floor(this.level * 0.8);
-        
-        const critChance = this.getCritChance();
-        const critMultiplier = this.getCritMultiplier();
-
-        const isCrit = isRNGInitialized()
-            ? getRNG().percentChance(critChance)
-            : Math.random() * 100 < critChance;
-        const damage = isCrit 
-            ? Math.floor(baseDamage * critMultiplier)
-            : baseDamage;
-
-        const gustPointGained = this.gainGustPoint();
-
-        return { damage, isCrit, gustPointGained };
-    }
-
-    /**
-     * Executes Gale Force - AoE wind damage.
-     * Deals 1d6 damage to all enemies.
-     * 
-     * @returns Object with damage to apply to all enemies
-     */
-    galeForce(): { damage: number; isAoe: true; gustPointGained: boolean } | null {
-        const ability = this.useAbility('gale_force');
-        if (!ability) return null;
-
-        const intMod = this.getModifier('Intelligence');
-        const baseDamage = 6 + intMod + Math.floor(this.level * 0.6);
-        
-        const gustPointGained = this.gainGustPoint();
-
-        return { damage: baseDamage, isAoe: true, gustPointGained };
-    }
-
-    /**
-     * Executes Tailwind - speed and dodge buff.
-     * 
-     * @returns Object with speed bonus, dodge bonus, and duration
-     */
-    tailwind(): { speedBonus: number; dodgeBonus: number; duration: number } | null {
-        const ability = this.useAbility('tailwind');
-        if (!ability) return null;
-
-        // Apply speed buff
-        const speedBonus = Math.floor(this.getSpeed() * 0.20);
-        this.applyBuff('Tailwind', { speed: speedBonus }, 3);
-        
-        this.gainGustPoint();
-
-        return { speedBonus, dodgeBonus: 15, duration: 3 };
-    }
-
-    /**
-     * Executes Cyclone - heavy single target damage with knockdown.
-     * 
-     * @returns Object with damage and knockdown status
-     */
-    cyclone(): { damage: number; isCrit: boolean; knockdown: boolean } | null {
-        const ability = this.useAbility('cyclone');
-        if (!ability) return null;
-
-        const intMod = this.getModifier('Intelligence');
-        const baseDamage = 12 + intMod + Math.floor(this.level * 1.0);
-        
-        const critChance = this.getCritChance();
-        const critMultiplier = this.getCritMultiplier();
-
-        const isCrit = isRNGInitialized()
-            ? getRNG().percentChance(critChance)
-            : Math.random() * 100 < critChance;
-        const damage = isCrit 
-            ? Math.floor(baseDamage * critMultiplier)
-            : baseDamage;
-
-        this.gainGustPoint();
-
-        return { damage, isCrit, knockdown: true };
-    }
-
-    /**
-     * Executes Wind Barrier - defensive damage reduction.
-     * 
-     * @returns Object with damage reduction percentage and duration
-     */
-    windBarrier(): { damageReduction: number; duration: number } | null {
-        const ability = this.useAbility('wind_barrier');
-        if (!ability) return null;
-
-        // Apply fortify buff (damage reduction)
-        this.applyBuff('Wind Barrier', { defense: 5 }, 2);
-        
-        this.gainGustPoint();
-
-        return { damageReduction: 30, duration: 2 };
-    }
-
-    /**
-     * Executes Tempest - consume all Gust Points for massive AoE damage.
-     * Requires at least 1 Gust Point.
-     * 
-     * @returns Object with total damage and points consumed
-     */
-    tempest(): { damage: number; gustPointsConsumed: number; isAoe: true } | null {
-        if (this.gustPoints === 0) return null;
-
-        const ability = this.useAbility('tempest');
-        if (!ability) return null;
-
-        const intMod = this.getModifier('Intelligence');
-        // 2d8 (avg 9) per gust point + INT mod + level scaling
-        const damagePerPoint = 9 + Math.floor(intMod / 2) + Math.floor(this.level * 0.5);
-        const damage = damagePerPoint * this.gustPoints;
-        const gustPointsConsumed = this.gustPoints;
-
-        this.gustPoints = 0;
-
-        return { damage, gustPointsConsumed, isAoe: true };
-    }
-
-    /**
      * Zephyr passive: Bonus dodge chance based on Gust Points.
      * +2% dodge per Gust Point held.
      */
@@ -331,64 +185,16 @@ export class Zephyr extends Player {
     }
 
     /**
-     * Serializes the Zephyr to JSON, including gust points.
+     * Returns Gust Points resource for UI display.
      */
-    override toJSON() {
-        const json = super.toJSON();
+    override getClassResource() {
         return {
-            ...json,
-            gustPoints: this.gustPoints
+            name: 'Gust Points',
+            current: this.gustPoints,
+            max: this.maxGustPoints,
+            color: '#87CEEB', // Sky blue
+            icon: '💨'
         };
-    }
-
-    /**
-     * Deserializes a Zephyr from JSON data.
-     * 
-     * @param data - The serialized PlayerJSON data (with zephyr extensions)
-     * @param itemLookup - Map of item IDs to Item objects for restoring equipment/inventory
-     * @returns A fully restored Zephyr instance
-     */
-    static fromJSON(
-        data: PlayerJSON & { gustPoints?: number }, 
-        itemLookup: Map<string, Item>
-    ): Zephyr {
-        const zephyr = new Zephyr(data.name);
-        
-        // Restore basic properties
-        zephyr.level = data.level;
-        zephyr.experience = data.experience;
-        zephyr.gold = data.gold;
-        zephyr.stats = { ...data.stats };
-        
-        // Restore zephyr-specific state
-        zephyr.gustPoints = data.gustPoints ?? 0;
-        
-        // Restore equipment from itemLookup
-        if (data.equipment.weapon) {
-            const weapon = itemLookup.get(data.equipment.weapon);
-            if (weapon) zephyr.equipment.weapon = weapon;
-        }
-        if (data.equipment.armor) {
-            const armor = itemLookup.get(data.equipment.armor);
-            if (armor) zephyr.equipment.armor = armor;
-        }
-        if (data.equipment.accessory) {
-            const accessory = itemLookup.get(data.equipment.accessory);
-            if (accessory) zephyr.equipment.accessory = accessory;
-        }
-        
-        // Restore inventory from itemLookup
-        zephyr.inventory = data.inventory
-            .map(id => itemLookup.get(id))
-            .filter((item): item is Item => item !== undefined);
-        
-        // Restore abilities (with cooldown states)
-        zephyr.abilities = data.abilities.map(a => ({ ...a }));
-        
-        // Restore active buffs
-        zephyr.activeBuffs = data.activeBuffs.map(b => ({ ...b }));
-        
-        return zephyr;
     }
 
     // =========================================================================

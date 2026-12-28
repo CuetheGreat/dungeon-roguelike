@@ -24,8 +24,6 @@ import { Relic, generateTrapRelic, cloneRelic } from '../entities/relic';
 export enum InteractableType {
     /** A container that can be opened for loot */
     CHEST = 'chest',
-    /** A mechanism that triggers events when activated */
-    LEVER = 'lever',
     /** A sacred object that may grant blessings or curses */
     ALTAR = 'altar',
     /** A hazard that triggers when approached */
@@ -146,7 +144,6 @@ export interface Interactable {
  */
 const INTERACTABLE_NAMES: Record<InteractableType, string[]> = {
     [InteractableType.CHEST]: ['Wooden Chest', 'Iron Chest', 'Ornate Chest', 'Ancient Chest'],
-    [InteractableType.LEVER]: ['Rusty Lever', 'Stone Lever', 'Golden Lever'],
     [InteractableType.ALTAR]: ['Stone Altar', 'Dark Altar', 'Blessed Altar', 'Ancient Shrine'],
     [InteractableType.TRAP]: ['Spike Trap', 'Poison Dart Trap', 'Fire Trap', 'Pit Trap'],
     [InteractableType.NPC]: ['Wandering Merchant', 'Lost Adventurer', 'Mysterious Figure']
@@ -235,7 +232,7 @@ export function createInteractable(type: InteractableType, level: number): Inter
         case InteractableType.CHEST:
             // Chests contain loot and gold
             base.contents = generateLootForLevel(level).map(item => cloneItem(item));
-            base.gold = Math.floor((rng ? rng.nextInt(10, 50) : Math.random() * 40 + 10) * level);
+            base.gold = Math.floor((rng ? rng.nextInt(5, 25) : Math.random() * 20 + 5) * level);
             break;
 
         case InteractableType.TRAP: {
@@ -403,13 +400,6 @@ export function interact(interactable: Interactable): InteractionResult {
             }
         }
 
-        case InteractableType.LEVER:
-            interactable.used = true;
-            return {
-                message: `You pull the ${interactable.name}. You hear a distant rumbling...`,
-                consumed: true
-            };
-
         case InteractableType.NPC:
             // NPCs can be interacted with multiple times
             return {
@@ -431,7 +421,7 @@ export function interact(interactable: Interactable): InteractionResult {
  * @param trap - The trap being triggered
  * @returns InteractionResult with damage and status effects
  */
-function triggerTrap(trap: Interactable): InteractionResult {
+export function triggerTrap(trap: Interactable): InteractionResult {
     const rng = isRNGInitialized() ? getRNG() : null;
     const trapType = trap.trapType ?? TrapType.SPIKE;
     

@@ -1,74 +1,25 @@
-# Dungeon Roguelike - Feature Roadmap
+# Roadmap
 
-## ✅ Already Implemented
-- ~~Minimap~~ - Shows dungeon structure with connections
-- ~~Save/Load system~~ - localStorage persistence
-- ~~Keyboard shortcuts~~ - Number keys for actions, global keyboard controls
-- ~~Run statistics~~ - Tracks rooms cleared, enemies defeated, gold, items found
-- ~~Passive abilities~~ - Relics with passive effects, Fighter's Last Stand
-- ~~Traps~~ - Multiple trap types with status effects
-- ~~Puzzles~~ - Puzzle rooms with riddles/challenges
-- ~~Boss encounters~~ - Boss room at level 20
+## Ideas
 
----
+- **Background music**: there are sound effects, but no music
+- **More bosses with their own mechanics**: the final boss enrages at half health, but every boss works the same way
+- **Secret rooms**
+- **Rogue, cleric or ranger class**
+- **More than one save slot**
+- **Online leaderboard** for the daily dungeon: scores are only kept in the browser
 
-## 🔴 User Feedback (Priority)
-- [ ] **Tutorial system** - Help new players learn the game
-- [ ] **Room navigation revamp** - Better visualization of dungeon paths
+## Version history
 
----
+### v3.0
+- New interface: full clickable map, enemy intents, damage numbers, phone layout, keyboard controls
+- Difficulty levels, daily dungeon, seeds, achievements, run history, sound, settings, offline play
+- Relic choices, elite traits, boss enrage, guarding, fleeing, resting or training at campfires
+- Saves that work, and many rules that were described but never applied now are
+- Rebalanced with an automated player
 
-## 🟡 Combat & Animations
-- [ ] **Combat animations** - Visual feedback for attacks, abilities, damage
-- [ ] **Damage numbers** - Floating numbers showing damage/healing
-- [ ] **Status effect indicators** - Visual icons for buffs/debuffs on combatants
+### v1.1
+- Blood Assassin and Zephyr classes, tutorial, combat improvements
 
----
-
-## 🟢 Classes & Abilities
-- [ ] **New playable classes** - (Rogue? Cleric? Ranger?)
-- [ ] **More abilities per class** - Expand ability trees
-
----
-
-## 🔵 Content
-- [ ] **More enemies** - Expand enemy variety beyond API monsters
-- [ ] **More items** - Additional weapons, armor, consumables
-- [ ] **Unique boss mechanics** - Special attacks/phases for bosses
-- [ ] **Secret rooms** - Hidden rooms with rare loot
-
----
-
-## 🟣 Quality of Life
-- [ ] **Settings menu** - Volume, difficulty options
-- [ ] **Mobile responsiveness** - Touch-friendly UI
-- [ ] **Improved end screens** - More impactful victory/death screens
-
----
-
-## ⚫ Audio
-- [ ] **Sound effects** - Combat, UI, abilities
-- [ ] **Background music** - Ambient dungeon tracks
-
----
-
-## 🟤 Meta Features
-- [ ] **Achievements** - Unlock milestones
-- [ ] **Multiple save slots** - Support more than one save
-- [ ] **Leaderboards** - High scores (optional online feature)
-
----
-
-## Version History
-
-### v1.0 (Current)
-- Two playable classes: Fighter & Warlock
-- Procedural dungeon generation (20 levels)
-- Turn-based combat with abilities, cooldowns, mana
-- Equipment, inventory, and item system
-- Status effects and buffs
-- Relics with passive bonuses
-- Traps and puzzles
-- Save/Load functionality
-- Minimap and keyboard controls
-
+### v1.0
+- Fighter and Warlock, 20-floor dungeons, turn-based combat, items, relics, traps and puzzles

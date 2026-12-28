@@ -68,15 +68,23 @@ export function getXPProgress(currentLevel: number, currentXP: number): number {
     return Math.min(100, (progress / needed) * 100);
 }
 
-/**
- * Base flee chance percentage.
- * @const
- */
-export const BASE_FLEE_CHANCE = 50;
+/** The boss floor. */
+export const TOTAL_FLOORS = 20;
+
+export type Difficulty = 'story' | 'normal' | 'nightmare';
+
+export const DIFFICULTIES: Record<Difficulty, {
+    name: string; description: string; enemyHealth: number; enemyDamage: number; score: number;
+}> = {
+    story: { name: 'Story', description: 'Enemies have less health and hit softly.', enemyHealth: 0.75, enemyDamage: 0.65, score: 0.5 },
+    normal: { name: 'Normal', description: 'Plan your route or die trying.', enemyHealth: 1, enemyDamage: 1, score: 1 },
+    nightmare: { name: 'Nightmare', description: 'Tougher enemies that hit much harder.', enemyHealth: 1.2, enemyDamage: 1.3, score: 2 },
+};
 
 /**
- * Maximum messages to keep in the combat/game log.
- * @const
+ * Challenge rating of a lone enemy on each floor (index = floor).
+ * Groups drop one step per extra enemy, elites climb two. Tuned with tests/game/simulation.test.ts.
  */
-export const MAX_LOG_MESSAGES = 50;
-
+export const FLOOR_CR: readonly number[] = [
+    0, 0, 0.125, 0.25, 0.25, 0.5, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 13
+];

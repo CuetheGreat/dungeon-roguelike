@@ -7,7 +7,7 @@
  * @module entities/monsterDatabase
  */
 
-import { Enemy, EnemyType } from './enemy';
+import { Enemy, EnemyType, toInitiative } from './enemy';
 
 /**
  * Monster template for generating enemies.
@@ -168,6 +168,7 @@ export function createEnemyFromTemplate(template: MonsterTemplate): Enemy {
         ...template,
         id: `${template.id}-${crypto.randomUUID().slice(0, 8)}`,
         maxHealth: template.health,
+        speed: toInitiative(template.speed),
     };
 }
 

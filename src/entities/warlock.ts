@@ -10,9 +10,8 @@
  * @module entities/warlock
  */
 
-import { Player, PlayerClass, PlayerJSON } from './player';
-import { Item, ItemType, ItemSlot, ItemRarity, DamageType, createItem } from './item';
-import { getRNG, isRNGInitialized } from '../game/seed';
+import { Player, PlayerClass } from './player';
+import { ItemType, ItemSlot, ItemRarity, DamageType, createItem } from './item';
 
 /**
  * Warlock class - magic-focused spellcaster with powerful abilities.
@@ -43,21 +42,6 @@ import { getRNG, isRNGInitialized } from '../game/seed';
  * - Soul Harvest consumes all shards for 10+ damage per shard
  * 
  * @extends Player
- * 
- * @example
- * ```typescript
- * const warlock = new Warlock('Gul\'dan');
- * 
- * // Basic spell
- * const blast = warlock.eldritchBlast();
- * 
- * // Life drain
- * const drain = warlock.drainLife();
- * 
- * // Soul shard mechanics
- * warlock.gainSoulShard(); // On enemy kill
- * const bolt = warlock.shadowBolt(); // Consumes shards
- * ```
  */
 export class Warlock extends Player {
     /** Current number of soul shards (0-3) */
@@ -183,233 +167,16 @@ export class Warlock extends Player {
     }
 
     /**
-     * Executes Eldritch Blast - basic magic attack.
-     * Deals 8 base damage + 1 per level, can crit.
-     * Uses seeded RNG for crit determination.
-     * 
-     * @returns Object with damage dealt and crit status, or null if ability unavailable
+     * Returns Soul Shards resource for UI display.
      */
-    eldritchBlast(): { damage: number; isCrit: boolean } | null {
-        const ability = this.useAbility('eldritch_blast');
-        if (!ability) return null;
-
-        const baseDamage = ability.damage ?? 8;
-        const critChance = this.getCritChance();
-        const critMultiplier = this.getCritMultiplier();
-
-        const isCrit = isRNGInitialized()
-            ? getRNG().percentChance(critChance)
-            : Math.random() * 100 < critChance;
-        const damage = isCrit 
-            ? Math.floor(baseDamage * critMultiplier)
-            : baseDamage;
-
-        // Scale with level (reduced scaling)
-        const scaledDamage = damage + Math.floor(this.level * 1);
-
-        return { damage: scaledDamage, isCrit };
-    }
-
-    /**
-     * Executes Drain Life - damage + heal.
-     * Deals 6 base damage + 0.8 per level, heals for 40% of damage dealt.
-     * Uses seeded RNG for crit determination.
-     * 
-     * @returns Object with damage dealt and amount healed, or null if ability unavailable
-     */
-    drainLife(): { damage: number; healed: number } | null {
-        const ability = this.useAbility('drain_life');
-        if (!ability) return null;
-
-        const baseDamage = (ability.damage ?? 6) + Math.floor(this.level * 0.8);
-        const critChance = this.getCritChance();
-        const critMultiplier = this.getCritMultiplier();
-
-        const isCrit = isRNGInitialized()
-            ? getRNG().percentChance(critChance)
-            : Math.random() * 100 < critChance;
-        const damage = isCrit 
-            ? Math.floor(baseDamage * critMultiplier)
-            : baseDamage;
-
-        const healed = this.heal(Math.floor(damage * 0.4));
-
-        return { damage, healed };
-    }
-
-    /**
-     * Executes Hex - applies damage vulnerability debuff to enemy.
-     * Target takes 20% more damage for 3 turns.
-     * 
-     * @returns Object with damage increase percentage and duration, or null if ability unavailable
-     */
-    hex(): { damageIncrease: number; duration: number } | null {
-        const ability = this.useAbility('hex');
-        if (!ability) return null;
-
-        return { damageIncrease: 0.20, duration: 3 };
-    }
-
-    /**
-     * Executes Shadow Bolt - consumes soul shards for bonus damage.
-     * Deals 12 base damage + 1.2 per level + 4 per soul shard consumed.
-     * Uses seeded RNG for crit determination.
-     * 
-     * @returns Object with damage, crit status, and shards consumed, or null if ability unavailable
-     */
-    shadowBolt(): { damage: number; isCrit: boolean; shardsConsumed: number } | null {
-        const ability = this.useAbility('shadow_bolt');
-        if (!ability) return null;
-
-        const baseDamage = (ability.damage ?? 12) + Math.floor(this.level * 1.2);
-        
-        // Bonus damage per soul shard (reduced from 10 to 4)
-        const shardBonus = this.soulShards * 4;
-        const shardsConsumed = this.soulShards;
-        this.soulShards = 0;
-
-        const critChance = this.getCritChance();
-        const critMultiplier = this.getCritMultiplier();
-
-        const isCrit = isRNGInitialized()
-            ? getRNG().percentChance(critChance)
-            : Math.random() * 100 < critChance;
-        const totalDamage = baseDamage + shardBonus;
-        const damage = isCrit 
-            ? Math.floor(totalDamage * critMultiplier)
-            : totalDamage;
-
-        return { damage, isCrit, shardsConsumed };
-    }
-
-    /**
-     * Executes Dark Pact - sacrifice health for mana.
-     * Sacrifices 15% of current health to restore 30% of max mana.
-     * Cannot be used if it would kill the warlock.
-     * 
-     * @returns Object with health lost and mana restored, or null if ability unavailable or would kill
-     */
-    darkPact(): { healthLost: number; manaRestored: number } | null {
-        const ability = this.useAbility('dark_pact');
-        if (!ability) return null;
-
-        const healthCost = Math.floor(this.stats.health * 0.15);
-        const manaRestore = Math.floor(this.getMaxMana() * 0.3);
-
-        // Can't kill yourself with Dark Pact
-        if (this.stats.health <= healthCost) {
-            return null;
-        }
-
-        this.stats.health -= healthCost;
-        const actualManaRestored = this.restoreMana(manaRestore);
-
-        return { healthLost: healthCost, manaRestored: actualManaRestored };
-    }
-
-    /**
-     * Executes Soul Harvest - consume all shards for significant damage.
-     * Deals (10 + 1.5 per level) damage per soul shard consumed.
-     * Requires at least 1 soul shard to use.
-     * 
-     * @returns Object with total damage and shards consumed, or null if no shards or ability unavailable
-     */
-    soulHarvest(): { damage: number; shardsConsumed: number } | null {
-        if (this.soulShards === 0) return null;
-
-        const ability = this.useAbility('soul_harvest');
-        if (!ability) return null;
-
-        const damagePerShard = (ability.damage ?? 10) + Math.floor(this.level * 1.5);
-        const damage = damagePerShard * this.soulShards;
-        const shardsConsumed = this.soulShards;
-
-        this.soulShards = 0;
-
-        return { damage, shardsConsumed };
-    }
-
-    /**
-     * Warlock passive: Mana regeneration on basic attacks.
-     * Restores 3 mana per basic attack.
-     * 
-     * @returns Basic attack result with on-hit effects
-     */
-    override basicAttack(): { damage: number; isCrit: boolean; onHitEffects: import('./player').OnHitResult[] } {
-        const result = super.basicAttack();
-        
-        // Restore small amount of mana on basic attack
-        this.restoreMana(3);
-
-        return result;
-    }
-
-    /**
-     * Serializes the warlock to JSON, including soul shards.
-     * 
-     * @returns PlayerJSON object extended with soulShards
-     */
-    override toJSON() {
-        const json = super.toJSON();
+    override getClassResource() {
         return {
-            ...json,
-            soulShards: this.soulShards
+            name: 'Soul Shards',
+            current: this.soulShards,
+            max: this.maxSoulShards,
+            color: '#9932CC', // Dark orchid (purple)
+            icon: '💀'
         };
-    }
-
-    /**
-     * Deserializes a Warlock from JSON data.
-     * 
-     * @param data - The serialized PlayerJSON data (with soulShards extension)
-     * @param itemLookup - Map of item IDs to Item objects for restoring equipment/inventory
-     * @returns A fully restored Warlock instance
-     * 
-     * @example
-     * ```typescript
-     * const savedData = JSON.parse(saveFile);
-     * const items = new Map<string, Item>();
-     * // ... populate items map ...
-     * const warlock = Warlock.fromJSON(savedData, items);
-     * ```
-     */
-    static fromJSON(data: PlayerJSON & { soulShards?: number }, itemLookup: Map<string, Item>): Warlock {
-        const warlock = new Warlock(data.name);
-        
-        // Restore basic properties
-        warlock.level = data.level;
-        warlock.experience = data.experience;
-        warlock.gold = data.gold;
-        warlock.stats = { ...data.stats };
-        
-        // Restore soul shards (warlock-specific)
-        warlock.soulShards = data.soulShards ?? 0;
-        
-        // Restore equipment from itemLookup
-        if (data.equipment.weapon) {
-            const weapon = itemLookup.get(data.equipment.weapon);
-            if (weapon) warlock.equipment.weapon = weapon;
-        }
-        if (data.equipment.armor) {
-            const armor = itemLookup.get(data.equipment.armor);
-            if (armor) warlock.equipment.armor = armor;
-        }
-        if (data.equipment.accessory) {
-            const accessory = itemLookup.get(data.equipment.accessory);
-            if (accessory) warlock.equipment.accessory = accessory;
-        }
-        
-        // Restore inventory from itemLookup
-        warlock.inventory = data.inventory
-            .map(id => itemLookup.get(id))
-            .filter((item): item is Item => item !== undefined);
-        
-        // Restore abilities (with cooldown states)
-        warlock.abilities = data.abilities.map(a => ({ ...a }));
-        
-        // Restore active buffs
-        warlock.activeBuffs = data.activeBuffs.map(b => ({ ...b }));
-        
-        return warlock;
     }
 
     // =========================================================================

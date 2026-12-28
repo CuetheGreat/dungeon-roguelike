@@ -228,7 +228,7 @@ export const WEAPONS: Item[] = [
         grantedAbility: {
             id: 'spell-absorption',
             name: 'Spell Absorption',
-            description: 'Absorb incoming magic damage and convert it to mana.',
+            description: 'Take no damage until your next turn.',
             manaCost: 0,
             cooldown: 5,
             currentCooldown: 0,
@@ -458,7 +458,7 @@ export const ARMOR: Item[] = [
         grantedAbility: {
             id: 'invulnerability',
             name: 'Invulnerability',
-            description: 'Become immune to all damage for 1 turn.',
+            description: 'Take no damage until your next turn.',
             manaCost: 50,
             cooldown: 10,
             currentCooldown: 0,
@@ -1061,7 +1061,7 @@ export function generateLootForLevel(level: number, rng?: Seed, guaranteeEquipme
  */
 export function cloneItem(item: Item): Item {
     return {
-        ...item,
+        ...structuredClone(item),
         id: `${item.id}-${crypto.randomUUID().slice(0, 8)}`
     };
 }

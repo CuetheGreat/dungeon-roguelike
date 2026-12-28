@@ -1,111 +1,69 @@
 # Dungeon Roguelike
 
-A turn-based dungeon crawler roguelike game built with TypeScript. Explore procedurally generated dungeons, battle monsters from the D&D 5e universe, collect loot, and see how deep you can go.
+A turn-based dungeon crawl in the browser: twenty floors down, one life, and a map you can see from the start. Built with React and TypeScript.
 
-## Features
+[Play it on GitHub Pages](https://cuethegreat.github.io/dungeon-roguelike/)
 
-- **Two Playable Classes**: Choose between the tanky Fighter or the spell-slinging Warlock, each with unique abilities and playstyles
-- **Procedural Dungeon Generation**: Every run features randomly generated dungeon layouts with various room types
-- **D&D 5e Monster Integration**: Fight against monsters pulled from the official D&D 5e API with authentic stats
-- **Turn-Based Combat**: Strategic combat system with abilities, cooldowns, and status effects
-- **Equipment & Items**: Find and equip weapons, armor, and accessories to power up your character
-- **Relics**: Discover powerful relics that grant permanent passive bonuses
-- **Shops & Events**: Encounter mysterious events and shops as you explore
-- **Save System**: Save your progress and continue your adventure later
+## What's in it
 
-## Play Online
+- **Four classes**: Fighter, Warlock, Blood Assassin and Zephyr, each with its own abilities and resource
+- **A full map** of branching rooms: fights, elites, treasure, campfires, merchants, encounters and puzzles
+- **Enemies that show their next move**, with the damage it will do
+- **Gear, potions and relics**, with a choice of three relics every third level and after every elite
+- **Three difficulties**, seeds you can share, and a daily dungeon that is the same for everyone
+- **Saves** after every room, plus run history and 14 achievements, all kept in your browser
+- **Keyboard, mouse and touch** controls, and offline play from your second visit
 
-The game is hosted on GitHub Pages: [Play Dungeon Roguelike](https://cuethegreat.github.io/dungeon-roguelike/)
+Monsters and their art come from the [D&D 5e API](https://www.dnd5eapi.co/). If it can't be reached, a bundled set is used instead.
 
-## Installation
+## Run it locally
 
-### Prerequisites
+Needs Node.js 22.12 or newer.
 
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
-- npm (comes with Node.js)
-
-### Setup
-
-1. Clone the repository:
 ```bash
 git clone https://github.com/CuetheGreat/dungeon-roguelike.git
 cd dungeon-roguelike
-```
-
-2. Install dependencies:
-```bash
 npm install
+npm run dev
 ```
 
-3. Build the web bundle:
+Then open `http://localhost:3000`.
+
+| Command | What it does |
+|---------|--------------|
+| `npm run dev` | Development server with hot reload |
+| `npm run build` | Type-check, then build to `dist/` |
+| `npm run preview` | Serve the build |
+| `npm test` | Run the tests |
+| `npm run typecheck` | Type-check only |
+
+Pushing to `main` tests, builds and deploys to GitHub Pages.
+
+## How the code is laid out
+
+```
+src/
+├── game/          # Rules. gameStore.ts owns the run and is the only thing the UI talks to
+├── entities/      # Classes, enemies, items, relics
+├── dungeon/       # Rooms, chests, traps
+├── integration/   # Dungeon generator
+├── events/        # Encounters
+├── puzzles/
+├── ui/            # React components, map, sound
+├── App.tsx
+└── styles.css
+tests/
+```
+
+### Balance
+
+`tests/game/bot.ts` plays whole runs through the real store. To see its win rates:
+
 ```bash
-npm run build:web
+SIM=100 DIFFICULTY=normal npx vitest run simulation --reporter=verbose --silent=false
 ```
 
-4. Start the local server:
-```bash
-npm run serve
-```
-
-5. Open your browser to `http://localhost:3000`
-
-## Development
-
-### Available Scripts
-
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Start development mode with hot reload |
-| `npm run build` | Compile TypeScript to JavaScript |
-| `npm run build:web` | Bundle for production (outputs to `public/game.js`) |
-| `npm run serve` | Serve the `public/` directory locally |
-| `npm test` | Run the test suite with Vitest |
-
-### Project Structure
-
-```
-dungeon-roguelike/
-├── src/
-│   ├── entities/       # Player classes, enemies, items, relics
-│   ├── dungeon/        # Room and interactable definitions
-│   ├── game/           # Core game logic (combat, state, managers)
-│   ├── integration/    # Dungeon generator
-│   ├── puzzles/        # Puzzle system
-│   ├── types/          # TypeScript type definitions
-│   └── ui/             # Web UI and game loop
-├── tests/              # Test files
-├── public/             # Static assets and built game
-└── dist/               # Compiled TypeScript output
-```
-
-## How to Play
-
-1. **Select a Class**: Choose Fighter for durability or Warlock for magic damage
-2. **Explore**: Navigate through dungeon rooms using the movement buttons
-3. **Combat**: Use basic attacks and abilities to defeat enemies
-4. **Loot**: Collect gold, equipment, and items from defeated enemies and chests
-5. **Progress**: Descend deeper into the dungeon for greater challenges and rewards
-
-### Classes
-
-#### Fighter
-- High health (120) and defense (10)
-- Strong physical attacks
-- Abilities: Power Strike, Shield Bash, Battle Cry, Second Wind, Whirlwind
-- Passive: Last Stand (+50% defense when below 25% health)
-
-#### Warlock
-- High mana pool (100) for spellcasting
-- Powerful magic damage with lifesteal options
-- Abilities: Eldritch Blast, Drain Life, Hex, Shadow Bolt, Dark Pact, Soul Harvest
-- Mechanic: Soul Shards (gained on kills, empower certain abilities)
-
-## Tech Stack
-
-- **TypeScript** - Primary language
-- **esbuild** - Fast bundling for web
-- **Vitest** - Testing framework
-- **D&D 5e API** - Monster data source ([dnd5eapi.co](https://www.dnd5eapi.co/))
+It should win about 80-95% on Story, 35-60% on Normal and 15-40% on Nightmare. The knobs are `DIFFICULTIES` and `FLOOR_CR` in `src/game/constants.ts` and `DEPTH_GROWTH` in `src/dungeon/room.ts`.
 
 ## Contributing
 

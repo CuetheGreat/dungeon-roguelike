@@ -1,0 +1,102 @@
+import { useDeferredValue, useMemo, useState } from 'react';
+import { DungeonGenerator } from '../integration/dungeonGenerator';
+import { PlayerClass } from '../entities/player';
+import { DIFFICULTIES, Difficulty } from '../game/constants';
+import { today } from '../game/gameStore';
+import { DungeonMap } from './DungeonMap';
+import type { DialogName } from './Dialogs';
+import { useGame } from './game';
+import { CLASSES } from './labels';
+
+const randomSeed = () => Math.random().toString(36).slice(2, 10);
+
+export function Title({ onOpen }: { onOpen: (dialog: DialogName) => void }) {
+    const game = useGame();
+    const [save] = useState(() => game.peekSave());
+    const [playerClass, setPlayerClass] = useState(PlayerClass.FIGHTER);
+    const [name, setName] = useState('');
+    const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+    const [seed, setSeed] = useState(randomSeed);
+    const [daily, setDaily] = useState(false);
+    const [failed, setFailed] = useState(false);
+
+    // The map beside the form is the dungeon you are about to enter.
+    const mapSeed = useDeferredValue(daily ? `daily-${today()}` : seed.trim() || 'empty');
+    const layers = useMemo(() => {
+        const generator = new DungeonGenerator(mapSeed);
+        generator.generate();
+        return generator.getLayers().map(layer => layer.rooms);
+    }, [mapSeed]);
+    const playedToday = game.profile.history.find(r => r.daily === today());
+
+    return (
+        <main className="title">
+            <div className="title-map"><DungeonMap layers={layers} /></div>
+            <form onSubmit={e => { e.preventDefault(); game.startRun({ playerClass, name, seed, difficulty, daily }); }}>
+                <h1>Dungeon Roguelike</h1>
+                <p className="lede">Twenty floors down, one life, and a map you can see from the start.</p>
+
+                {save && (
+                    <div className="resume">
+                        <button type="button" className="primary" onClick={() => setFailed(!game.continueRun())}>Continue as {save.name}</button>
+                        <p>Level {save.level} {CLASSES[save.playerClass].name} on floor {save.floor}. Starting a new run replaces it.</p>
+                        {failed && <p role="alert">That save can’t be read. Start a new run below.</p>}
+                    </div>
+                )}
+
+                <fieldset className="classes">
+                    <legend>Who goes down?</legend>
+                    {Object.values(PlayerClass).map(id => {
+                        const { name: label, icon: Icon, pitch, trait } = CLASSES[id];
+                        return (
+                            <label key={id}>
+                                <input type="radio" name="class" checked={playerClass === id} onChange={() => setPlayerClass(id)} />
+                                <Icon aria-hidden /><b>{label}</b><span>{pitch}</span>
+                                {playerClass === id && <span className="trait">{trait}</span>}
+                            </label>
+                        );
+                    })}
+                </fieldset>
+
+                <label className="field">Name
+                    <input value={name} onChange={e => setName(e.target.value)} maxLength={24} placeholder="Nameless" autoComplete="off" />
+                </label>
+
+                <div className="setup">
+                    <fieldset className="segments">
+                        <legend>Dungeon</legend>
+                        <label><input type="radio" name="daily" checked={!daily} onChange={() => setDaily(false)} />A new one</label>
+                        <label><input type="radio" name="daily" checked={daily} onChange={() => setDaily(true)} />Today’s</label>
+                    </fieldset>
+                    {!daily && (
+                        <fieldset className="segments">
+                            <legend>Difficulty</legend>
+                            {(Object.keys(DIFFICULTIES) as Difficulty[]).map(id => (
+                                <label key={id}><input type="radio" name="difficulty" checked={difficulty === id} onChange={() => setDifficulty(id)} />{DIFFICULTIES[id].name}</label>
+                            ))}
+                        </fieldset>
+                    )}
+                </div>
+                <p className="muted">
+                    {daily ? `The same dungeon for everyone today, on Normal.${playedToday ? ` You last scored ${playedToday.score}.` : ''}` : DIFFICULTIES[difficulty].description}
+                </p>
+                {!daily && (
+                    <div className="field">
+                        <label htmlFor="seed">Seed</label>
+                        <span className="with-button">
+                            <input id="seed" value={seed} onChange={e => setSeed(e.target.value)} maxLength={40} autoComplete="off" spellCheck={false} />
+                            <button type="button" onClick={() => setSeed(randomSeed())}>Draw another</button>
+                        </span>
+                    </div>
+                )}
+
+                <button type="submit" className={save ? '' : 'primary'}>Start the descent</button>
+                <p className="title-links">
+                    <button type="button" className="quiet" onClick={() => onOpen('guide')}>How to play</button>
+                    <button type="button" className="quiet" onClick={() => onOpen('records')}>Records</button>
+                    <button type="button" className="quiet" onClick={() => onOpen('settings')}>Settings</button>
+                </p>
+            </form>
+        </main>
+    );
+}

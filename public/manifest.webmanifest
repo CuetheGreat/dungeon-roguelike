@@ -1,0 +1,10 @@
+{
+  "name": "Dungeon Roguelike",
+  "short_name": "Dungeon",
+  "description": "A turn-based dungeon crawl. Twenty floors down, one life, four classes.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1d2b2e",
+  "theme_color": "#1d2b2e",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

@@ -125,7 +125,6 @@ const RIDDLES = [
 // ============================================================================
 
 const SEQUENCE_ELEMENTS = ['Fire', 'Water', 'Earth', 'Air', 'Light', 'Shadow'];
-const SEQUENCE_SYMBOLS = ['🔥', '💧', '🌍', '💨', '✨', '🌑'];
 
 // ============================================================================
 // MATH TEMPLATES
@@ -147,7 +146,7 @@ function generateMathPuzzle(level: number): { question: string; options: string[
             a = randInt(5, maxNum);
             b = randInt(5, maxNum);
             answer = a + b;
-            question = `A warrior has ${a} swords. He finds ${b} more in a chest. How many swords does he have now?`;
+            question = `A warrior has ${a} swords. They find ${b} more in a chest. How many swords do they have now?`;
             hint = "Add them together.";
             break;
         case 1: // Multiplication
@@ -161,7 +160,7 @@ function generateMathPuzzle(level: number): { question: string; options: string[
             a = randInt(20, maxNum * 2);
             b = randInt(5, a - 5);
             answer = a - b;
-            question = `A mage has ${a} mana points. She casts a spell costing ${b} mana. How much mana remains?`;
+            question = `A mage has ${a} mana points. They cast a spell costing ${b} mana. How much mana remains?`;
             hint = "Subtract to find the remainder.";
             break;
         default:
@@ -175,7 +174,7 @@ function generateMathPuzzle(level: number): { question: string; options: string[
         answer + randInt(1, 5),
         answer - randInt(1, 5),
         answer + randInt(6, 10),
-    ].filter(w => w !== answer && w > 0);
+    ].filter(w => w > 0);
     
     // Shuffle options
     const options = [answer.toString(), ...wrongAnswers.slice(0, 3).map(String)];
@@ -246,13 +245,13 @@ export function generatePuzzle(level: number): Puzzle {
             }
             
             title = "Elemental Sequence";
-            question = `Repeat the sequence: ${sequence.map(i => SEQUENCE_SYMBOLS[i]).join(' → ')}`;
+question = `The runes flare one after another, each naming the element that comes before its own on the wheel (${SEQUENCE_ELEMENTS.join(', ')}, then back to ${SEQUENCE_ELEMENTS[0]}). They show ${sequence.map(i => SEQUENCE_ELEMENTS[(i + SEQUENCE_ELEMENTS.length - 1) % SEQUENCE_ELEMENTS.length]).join(', ')}. What do they mean?`;
             
             // Create options including the correct sequence and wrong ones
             const correctAnswer = sequence.map(i => SEQUENCE_ELEMENTS[i]).join(', ');
             const wrongSequences = [
-                [...sequence].reverse().map(i => SEQUENCE_ELEMENTS[i]).join(', '),
                 sequence.map(i => SEQUENCE_ELEMENTS[(i + 1) % SEQUENCE_ELEMENTS.length]).join(', '),
+                sequence.map(i => SEQUENCE_ELEMENTS[(i + 5) % SEQUENCE_ELEMENTS.length]).join(', '),
                 sequence.map(i => SEQUENCE_ELEMENTS[(i + 2) % SEQUENCE_ELEMENTS.length]).join(', '),
             ];
             
@@ -265,7 +264,7 @@ export function generatePuzzle(level: number): Puzzle {
                 [options[i], options[j]] = [options[j], options[i]];
             }
             correctIndex = options.indexOf(correctAnswer);
-            hint = "Follow the symbols in order.";
+            hint = "Move each rune one step forward on the wheel.";
             break;
         }
         
